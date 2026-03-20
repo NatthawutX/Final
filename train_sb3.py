@@ -1,9 +1,10 @@
 import argparse
 import os
 import glob
-from stable_baselines3 import PPO, DQN
+from stable_baselines3 import PPO, DQN, A2C, SAC
 from stable_baselines3.ppo import MlpPolicy as PPOMlp
 from stable_baselines3.dqn import MlpPolicy as DQNMlp
+from sb3_contrib import QRDQN
 from stable_baselines3.common.callbacks import EvalCallback, StopTrainingOnNoModelImprovement
 import supersuit as ss
 
@@ -11,7 +12,7 @@ from sumo_env import env_creator
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--algo", type=str, default="PPO", choices=["PPO", "DQN"], help="RL Algorithm to use")
+    parser.add_argument("--algo", type=str, default="PPO", choices=["PPO", "DQN", "A2C", "QRDQN", "SAC"], help="RL Algorithm to use")
     parser.add_argument("--timesteps", type=int, default=100000, help="Total timesteps to train")
     parser.add_argument("--gui", action="store_true", help="Run SUMO with GUI during training")
     args = parser.parse_args()
@@ -93,6 +94,32 @@ def main():
             exploration_final_eps=0.05, # Base randomness
             tensorboard_log=log_dir
         )
+    elif args.algo == "QRDQN":
+        model = QRDQN(
+            "MlpPolicy", 
+            env, 
+            verbose=1, 
+            learning_rate=0.0001, 
+            buffer_size=100000, 
+            learning_starts=5000, 
+            batch_size=256, 
+            target_update_interval=500, 
+            exploration_fraction=0.2, 
+            exploration_final_eps=0.05, 
+            tensorboard_log=log_dir
+        )
+    elif args.algo == "A2C":
+        model = A2C(
+            "MlpPolicy", 
+            env, 
+            verbose=1, 
+            learning_rate=0.0003, 
+            n_steps=5, 
+            ent_coef=0.01, 
+            tensorboard_log=log_dir
+        )
+    elif args.algo == "SAC":
+        raise ValueError("SB3 SAC requires a Box (continuous) action space. The current SUMO environment uses Discrete(2) actions. You must change the action space to use SAC.")
 
     # Train the Model
     try:

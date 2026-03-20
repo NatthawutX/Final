@@ -1,13 +1,14 @@
 import argparse
 import os
 import time
-from stable_baselines3 import PPO, DQN
+from stable_baselines3 import PPO, DQN, A2C, SAC
+from sb3_contrib import QRDQN
 import supersuit as ss
 from sumo_env import env_creator
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--algo", type=str, default="PPO", choices=["PPO", "DQN"], help="RL Algorithm to use")
+    parser.add_argument("--algo", type=str, default="PPO", choices=["PPO", "DQN", "A2C", "QRDQN", "SAC"], help="RL Algorithm to use")
     parser.add_argument("--gui", action="store_true", help="Run SUMO with GUI to visualize the agents")
     parser.add_argument("--episodes", type=int, default=1, help="Number of simulation episodes to run")
     args = parser.parse_args()
@@ -44,6 +45,12 @@ def main():
         model = PPO.load(model_path, env=env)
     elif args.algo == "DQN":
         model = DQN.load(model_path, env=env)
+    elif args.algo == "QRDQN":
+        model = QRDQN.load(model_path, env=env)
+    elif args.algo == "A2C":
+        model = A2C.load(model_path, env=env)
+    elif args.algo == "SAC":
+        raise ValueError("SB3 SAC requires a Box (continuous) action space. The current SUMO environment uses Discrete(2) actions. You must change the action space to use SAC.")
 
     # Run Evaluation Loop
     print("\n>> Starting GUI Simulation... Press Ctrl+C in terminal to stop.")
