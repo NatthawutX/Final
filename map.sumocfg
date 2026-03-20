@@ -1,0 +1,25 @@
+<configuration>
+    <input>
+        <net-file value="map.net.xml"/>
+        <route-files value="routes.rou.xml"/>
+    </input>
+    <time>
+        <begin value="0"/>
+        <end value="3600"/>
+    </time>
+    <processing>
+        <!-- Reduce time-to-teleport to clear jams faster -->
+        <time-to-teleport value="-1"/>
+        <!-- Vehicles will ignore junction blockers faster to break deadlocks -->
+        <ignore-junction-blocker value="10"/>
+        <!-- Allow driving blindly into intersection if waiting too long to break deadlocks -->
+        <ignore-route-errors value="true"/>
+    </processing>
+    <routing>
+        <!-- Enable dynamic rerouting so vehicles avoid jammed edges -->
+        <device.rerouting.probability value="1"/>
+        <device.rerouting.period value="30"/>
+        <device.rerouting.adaptation-interval value="10"/>
+        <device.rerouting.with-taz value="false"/>
+    </routing>
+</configuration>
