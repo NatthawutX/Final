@@ -1,0 +1,9 @@
+__pycache__/
+logs_sb3/
+*.csv
+*.trips.xml
+map.osm
+sumolog.txt
+.DS_Store
+research_document.md
+thesis_document.md

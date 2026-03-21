@@ -1,6 +1,0 @@
-Loading net-file from 'map.net.xml' ... done (58ms).
-Loading route-files incrementally from 'routes_evening.rou.xml'
-Loading done.
-Simulation version 1.25.0 started with time: 0.00.
-Step #0.00 (0ms ?*RT. ?UPS, vehicles TOT 1 ACT 1 BUF 0)                                   Step #100.00 (0ms ?*RT. ?UPS, vehicles TOT 39 ACT 39 BUF 0)                               Error: Vehicle '95' has no valid route. No connection between edge '-790517004' and edge '23841573#5'.
-Quitting (on error).
