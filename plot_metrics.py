@@ -10,7 +10,8 @@ if 'SUMO_HOME' in os.environ:
 
 import traci
 import sumolib
-from stable_baselines3 import PPO, DQN
+from stable_baselines3 import PPO, DQN, A2C
+from sb3_contrib import QRDQN
 import supersuit as ss
 from sumo_env import env_creator
 
@@ -179,8 +180,8 @@ def run_ppo(route_file):
         'Throughput': 0 # We will fix throughput logic
     }
 
-def collect_ppo_metrics(route_file):
-    print(f"  -> Running PPO...")
+def collect_rl_metrics(algo, route_file):
+    print(f"  -> Running {algo}...")
     
     import traci
     
@@ -207,10 +208,20 @@ def collect_ppo_metrics(route_file):
     env = ss.pettingzoo_env_to_vec_env_v1(env)
     env = ss.concat_vec_envs_v1(env, num_vec_envs=1, num_cpus=1, base_class='stable_baselines3')
 
-    model_path = "models_sb3/PPO/best_model.zip"
+    model_path = f"models_sb3/{algo}/best_model.zip"
     if not os.path.exists(model_path):
-        model_path = "models_sb3/PPO/PPO_final.zip"
-    model = PPO.load(model_path, env=env)
+        model_path = f"models_sb3/{algo}/{algo}_final.zip"
+        
+    if not os.path.exists(model_path):
+        print(f"     Warning: {algo} model not found. Skipping evaluation.")
+        env.close()
+        traci.simulationStep = original_step
+        return None
+
+    if algo == "PPO": model = PPO.load(model_path, env=env)
+    elif algo == "DQN": model = DQN.load(model_path, env=env)
+    elif algo == "A2C": model = A2C.load(model_path, env=env)
+    elif algo == "QRDQN": model = QRDQN.load(model_path, env=env)
 
     obs = env.reset()
     
@@ -255,85 +266,11 @@ def collect_ppo_metrics(route_file):
         'Throughput': global_metrics['arrived']
     }
 
-def collect_dqn_metrics(route_file):
-    print(f"  -> Running DQN...")
-    
-    import traci
-    
-    original_step = traci.simulationStep
-    
-    global_metrics = {'arrived': 0}
-    def patched_step(*args, **kwargs):
-        original_step(*args, **kwargs)
-        global_metrics['arrived'] += traci.simulation.getArrivedNumber()
-        
-    traci.simulationStep = patched_step
-    
-    env_config = {
-        "net_file": "map.net.xml",
-        "route_file": route_file,
-        "use_gui": False,
-        "sim_max_time": 3600
-    }
-    
-    env = env_creator(env_config)
-    env = ss.pad_observations_v0(env)
-    env = ss.pad_action_space_v0(env)
-    env = ss.pettingzoo_env_to_vec_env_v1(env)
-    env = ss.concat_vec_envs_v1(env, num_vec_envs=1, num_cpus=1, base_class='stable_baselines3')
-
-    model_path = "models_sb3/DQN/best_model.zip"
-    if not os.path.exists(model_path):
-        model_path = "models_sb3/DQN/DQN_final.zip"
-    model = DQN.load(model_path, env=env)
-
-    obs = env.reset()
-    
-    tls_ids = traci.trafficlight.getIDList()
-    tls_lanes = {}
-    for tls_id in tls_ids:
-        incoming = set()
-        try:
-            for link in traci.trafficlight.getControlledLinks(tls_id):
-                if link: incoming.add(link[0][0])
-            tls_lanes[tls_id] = {'in': incoming}
-        except:
-            tls_lanes[tls_id] = {'in': set()}
-
-    wait_times = []
-    queue_lengths = []
-    last_eval_time = 0
-
-    while True:
-        action, _states = model.predict(obs, deterministic=True)
-        obs, rewards, dones, infos = env.step(action)
-        
-        t_after = traci.simulation.getTime()
-        
-        if t_after - last_eval_time >= 60:
-            wait, queue = get_network_metrics(tls_ids, tls_lanes)
-            wait_times.append(wait)
-            queue_lengths.append(queue)
-            last_eval_time = t_after
-
-        if all(dones):
-            break
-            
-    env.close()
-    
-    traci.simulationStep = original_step
-
-    return {
-        'WaitTime': np.mean(wait_times) if wait_times else 0,
-        'QueueLength': np.mean(queue_lengths) if queue_lengths else 0,
-        'Throughput': global_metrics['arrived']
-    }
-
 def main():
     results = []
 
     print("===========================================================")
-    print(" Starting Evaluation: PPO vs DQN vs Fixed-Time Baseline")
+    print(" Starting Evaluation: PPO vs DQN vs A2C vs Fixed-Time Baseline")
     print("===========================================================")
 
     for scenario_name, route_file in SCENARIOS.items():
@@ -345,17 +282,13 @@ def main():
         base_res['Model'] = 'Fixed-Time'
         results.append(base_res)
         
-        # 2. Run PPO
-        ppo_res = collect_ppo_metrics(route_file)
-        ppo_res['Scenario'] = scenario_name
-        ppo_res['Model'] = 'PPO'
-        results.append(ppo_res)
-        
-        # 3. Run DQN
-        dqn_res = collect_dqn_metrics(route_file)
-        dqn_res['Scenario'] = scenario_name
-        dqn_res['Model'] = 'DQN'
-        results.append(dqn_res)
+        # 2. Run RL Models
+        for algo in ["PPO", "DQN", "A2C"]:
+            res = collect_rl_metrics(algo, route_file)
+            if res is not None:
+                res['Scenario'] = scenario_name
+                res['Model'] = algo
+                results.append(res)
 
     df = pd.DataFrame(results)
     print("\n================ FINAL RESULTS ================")
@@ -370,22 +303,25 @@ def main():
         ('Throughput', 'Total Throughput (vehicles arrived)', 'higher is better')
     ]
     
-    fig, axes = plt.subplots(1, 3, figsize=(20, 6))
-    fig.suptitle('MARL Traffic Control: PPO vs DQN vs Fixed-Time', fontsize=16, fontweight='bold')
+    fig, axes = plt.subplots(1, 3, figsize=(22, 6))
+    fig.suptitle('MARL Traffic Control: Fixed-Time vs PPO vs DQN vs A2C', fontsize=16, fontweight='bold')
     
     x = np.arange(len(SCENARIOS))
-    width = 0.25  # narrower bars to fit 3 groups
+    width = 0.2  # narrower bars to fit 4 groups
     
     for i, (metric, label, trend) in enumerate(metrics_to_plot):
         ax = axes[i]
         
-        fixed_vals = df[df['Model'] == 'Fixed-Time'][metric].values
-        ppo_vals = df[df['Model'] == 'PPO'][metric].values
-        dqn_vals = df[df['Model'] == 'DQN'][metric].values
+        # Ensure ordering in plot
+        fixed_vals = df[df['Model'] == 'Fixed-Time'][metric].values if not df[df['Model'] == 'Fixed-Time'].empty else np.zeros(3)
+        ppo_vals = df[df['Model'] == 'PPO'][metric].values if not df[df['Model'] == 'PPO'].empty else np.zeros(3)
+        dqn_vals = df[df['Model'] == 'DQN'][metric].values if not df[df['Model'] == 'DQN'].empty else np.zeros(3)
+        a2c_vals = df[df['Model'] == 'A2C'][metric].values if not df[df['Model'] == 'A2C'].empty else np.zeros(3)
         
-        rects1 = ax.bar(x - width, fixed_vals, width, label='Fixed-Time', color='#FF6B6B')
-        rects2 = ax.bar(x,         ppo_vals,   width, label='PPO',        color='#4ECDC4')
-        rects3 = ax.bar(x + width, dqn_vals,   width, label='DQN',        color='#FFD93D')
+        rects1 = ax.bar(x - 1.5*width, fixed_vals, width, label='Fixed-Time', color='#FF6B6B')
+        rects2 = ax.bar(x - 0.5*width, ppo_vals,   width, label='PPO',        color='#4ECDC4')
+        rects3 = ax.bar(x + 0.5*width, dqn_vals,   width, label='DQN',        color='#FFD93D')
+        rects4 = ax.bar(x + 1.5*width, a2c_vals,   width, label='A2C',        color='#9B59B6')
         
         ax.set_ylabel(label)
         ax.set_title(f"{label}\n({trend})", pad=10)
@@ -397,6 +333,7 @@ def main():
         ax.bar_label(rects1, padding=3, fmt='%.1f', fontsize=7)
         ax.bar_label(rects2, padding=3, fmt='%.1f', fontsize=7)
         ax.bar_label(rects3, padding=3, fmt='%.1f', fontsize=7)
+        ax.bar_label(rects4, padding=3, fmt='%.1f', fontsize=7)
 
     plt.tight_layout()
     plot_filename = 'MARL_vs_Baseline_Comparison.png'

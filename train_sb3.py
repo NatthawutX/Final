@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--algo", type=str, default="PPO", choices=["PPO", "DQN", "A2C", "QRDQN", "SAC"], help="RL Algorithm to use")
     parser.add_argument("--timesteps", type=int, default=100000, help="Total timesteps to train")
     parser.add_argument("--gui", action="store_true", help="Run SUMO with GUI during training")
+    parser.add_argument("--resume", action="store_true", help="Resume training from the last saved model")
     args = parser.parse_args()
 
     # Create PettingZoo Parallel Env
@@ -121,9 +122,23 @@ def main():
     elif args.algo == "SAC":
         raise ValueError("SB3 SAC requires a Box (continuous) action space. The current SUMO environment uses Discrete(2) actions. You must change the action space to use SAC.")
 
+    if args.resume:
+        model_path_final = os.path.join(models_dir, f"{args.algo}_final.zip")
+        model_path_best = os.path.join(models_dir, "best_model.zip")
+        load_path = model_path_final if os.path.exists(model_path_final) else (model_path_best if os.path.exists(model_path_best) else None)
+        
+        if load_path:
+            print(f"\n>> Continuing training from saved model: {load_path}")
+            if args.algo == "PPO": model = PPO.load(load_path, env=env, tensorboard_log=log_dir)
+            elif args.algo == "DQN": model = DQN.load(load_path, env=env, tensorboard_log=log_dir)
+            elif args.algo == "QRDQN": model = QRDQN.load(load_path, env=env, tensorboard_log=log_dir)
+            elif args.algo == "A2C": model = A2C.load(load_path, env=env, tensorboard_log=log_dir)
+        else:
+            print(f"\n>> No saved model found for {args.algo}. Starting fresh training instead.")
+
     # Train the Model
     try:
-        model.learn(total_timesteps=args.timesteps, tb_log_name=f"{args.algo}_run", callback=eval_callback)
+        model.learn(total_timesteps=args.timesteps, tb_log_name=f"{args.algo}_run", callback=eval_callback, reset_num_timesteps=not args.resume)
     except KeyboardInterrupt:
         print("\n⚠ Training interrupted manually.")
     
