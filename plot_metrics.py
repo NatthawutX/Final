@@ -269,9 +269,9 @@ def collect_rl_metrics(algo, route_file):
 def main():
     results = []
 
-    print("===========================================================")
-    print(" Starting Evaluation: PPO vs DQN vs A2C vs Fixed-Time Baseline")
-    print("===========================================================")
+    print("=====================================================================")
+    print(" Starting Evaluation: PPO vs DQN vs A2C vs QRDQN vs Fixed-Time")
+    print("=====================================================================")
 
     for scenario_name, route_file in SCENARIOS.items():
         print(f"\nEvaluating Scenario: {scenario_name}")
@@ -283,7 +283,7 @@ def main():
         results.append(base_res)
         
         # 2. Run RL Models
-        for algo in ["PPO", "DQN", "A2C"]:
+        for algo in ["PPO", "DQN", "A2C", "QRDQN"]:
             res = collect_rl_metrics(algo, route_file)
             if res is not None:
                 res['Scenario'] = scenario_name
@@ -303,11 +303,11 @@ def main():
         ('Throughput', 'Total Throughput (vehicles arrived)', 'higher is better')
     ]
     
-    fig, axes = plt.subplots(1, 3, figsize=(22, 6))
-    fig.suptitle('MARL Traffic Control: Fixed-Time vs PPO vs DQN vs A2C', fontsize=16, fontweight='bold')
+    fig, axes = plt.subplots(1, 3, figsize=(24, 6))
+    fig.suptitle('MARL Traffic Control: Fixed-Time vs PPO vs DQN vs A2C vs QRDQN', fontsize=16, fontweight='bold')
     
     x = np.arange(len(SCENARIOS))
-    width = 0.2  # narrower bars to fit 4 groups
+    width = 0.15  # narrower bars to fit 5 groups
     
     for i, (metric, label, trend) in enumerate(metrics_to_plot):
         ax = axes[i]
@@ -317,11 +317,13 @@ def main():
         ppo_vals = df[df['Model'] == 'PPO'][metric].values if not df[df['Model'] == 'PPO'].empty else np.zeros(3)
         dqn_vals = df[df['Model'] == 'DQN'][metric].values if not df[df['Model'] == 'DQN'].empty else np.zeros(3)
         a2c_vals = df[df['Model'] == 'A2C'][metric].values if not df[df['Model'] == 'A2C'].empty else np.zeros(3)
+        qrdqn_vals = df[df['Model'] == 'QRDQN'][metric].values if not df[df['Model'] == 'QRDQN'].empty else np.zeros(3)
         
-        rects1 = ax.bar(x - 1.5*width, fixed_vals, width, label='Fixed-Time', color='#FF6B6B')
-        rects2 = ax.bar(x - 0.5*width, ppo_vals,   width, label='PPO',        color='#4ECDC4')
-        rects3 = ax.bar(x + 0.5*width, dqn_vals,   width, label='DQN',        color='#FFD93D')
-        rects4 = ax.bar(x + 1.5*width, a2c_vals,   width, label='A2C',        color='#9B59B6')
+        rects1 = ax.bar(x - 2*width, fixed_vals, width, label='Fixed-Time', color='#FF6B6B')
+        rects2 = ax.bar(x - 1*width, ppo_vals,   width, label='PPO',        color='#4ECDC4')
+        rects3 = ax.bar(x,           dqn_vals,   width, label='DQN',        color='#FFD93D')
+        rects4 = ax.bar(x + 1*width, a2c_vals,   width, label='A2C',        color='#9B59B6')
+        rects5 = ax.bar(x + 2*width, qrdqn_vals, width, label='QRDQN',      color='#FFA07A')
         
         ax.set_ylabel(label)
         ax.set_title(f"{label}\n({trend})", pad=10)
@@ -334,6 +336,7 @@ def main():
         ax.bar_label(rects2, padding=3, fmt='%.1f', fontsize=7)
         ax.bar_label(rects3, padding=3, fmt='%.1f', fontsize=7)
         ax.bar_label(rects4, padding=3, fmt='%.1f', fontsize=7)
+        ax.bar_label(rects5, padding=3, fmt='%.1f', fontsize=7)
 
     plt.tight_layout()
     plot_filename = 'MARL_vs_Baseline_Comparison.png'
