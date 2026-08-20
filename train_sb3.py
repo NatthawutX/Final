@@ -16,6 +16,10 @@ def main():
     parser.add_argument("--timesteps", type=int, default=100000, help="Total timesteps to train")
     parser.add_argument("--gui", action="store_true", help="Run SUMO with GUI during training")
     parser.add_argument("--resume", action="store_true", help="Resume training from the last saved model")
+    parser.add_argument("--reward-mode", type=str, default="local", choices=["local", "team", "mixed"],
+                         help="Per-agent reward ('local'), network-averaged reward ('team'), or a blend ('mixed')")
+    parser.add_argument("--reward-alpha", type=float, default=0.5,
+                         help="Blend weight for --reward-mode=mixed: (1-alpha)*local + alpha*team")
     args = parser.parse_args()
 
     # Create PettingZoo Parallel Env
@@ -23,7 +27,9 @@ def main():
         "net_file": "map.net.xml",
         "route_file": "routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml",
         "use_gui": args.gui,
-        "sim_max_time": 3600
+        "sim_max_time": 3600,
+        "reward_mode": args.reward_mode,
+        "reward_alpha": args.reward_alpha,
     }
     
     # 1. Initialize Base Environment
@@ -46,9 +52,11 @@ def main():
     eval_env = ss.concat_vec_envs_v1(eval_env, num_vec_envs=1, num_cpus=1, base_class='stable_baselines3')
     eval_env = VecMonitor(eval_env)
 
-    # Models Directory
-    models_dir = f"models_sb3/{args.algo}"
-    log_dir = f"logs_sb3/{args.algo}"
+    # Models Directory (suffix by reward mode so ablation runs don't collide
+    # with each other or with the pre-refactor "local"-only baseline models)
+    algo_dir = args.algo if args.reward_mode == "local" else f"{args.algo}_{args.reward_mode}"
+    models_dir = f"models_sb3/{algo_dir}"
+    log_dir = f"logs_sb3/{algo_dir}"
     os.makedirs(models_dir, exist_ok=True)
     os.makedirs(log_dir, exist_ok=True)
 

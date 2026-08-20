@@ -19,6 +19,8 @@
     <flow id="f_269822794_ES" type="car" from="24836121#0" to="-24836123#17" begin="0" end="3600" vehsPerHour="29" departLane="best" departSpeed="max" />
     <flow id="f_269822794_SN" type="car" from="24836123#12" to="69366736#0" begin="0" end="3600" vehsPerHour="323" departLane="best" departSpeed="max" />
     <flow id="f_269822794_SE" type="car" from="24836123#12" to="-24836121#1" begin="0" end="3600" vehsPerHour="41" departLane="best" departSpeed="max" />
+    <flow id="f_corridor_eastbound" type="car" from="69366779#4" to="-69709907#0" begin="0" end="3600" vehsPerHour="90" departLane="best" departSpeed="max" />
+    <flow id="f_corridor_westbound" type="car" from="436969362#2" to="-69366779#4" begin="0" end="3600" vehsPerHour="320" departLane="best" departSpeed="max" />
     <vType id="passenger" vClass="passenger" />
     <vehicle id="0" type="passenger" depart="0.00">
         <route edges="483206835 462457331#2 33170029#5 33170029#6 33170029#1 33170030 69709925#0 69709925#5 -69366779#4 -69366779#3 -1479500211#8" />
@@ -5168,22 +5170,4 @@
     <vehicle id="2398" type="passenger" depart="3597.00">
         <route edges="790516999#1 790516998#3 790516998#4 790516998#5 790516998#6 790516998#7 790516998#1 790517000#0 790517000#1 69709905#0 67286794 790516992#1 23842259#0 790516995 -790516994" />
     </vehicle>
-    <flow id="f_257288852_NE" type="car" from="-314723538" to="-69366770#2" begin="0" end="3600" vehsPerHour="362" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_NS" type="car" from="-314723538" to="-69366785#4" begin="0" end="3600" vehsPerHour="308" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_NW" type="car" from="-314723538" to="69366770#3" begin="0" end="3600" vehsPerHour="202" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_EN" type="car" from="69366770#0" to="69709913#0" begin="0" end="3600" vehsPerHour="365" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_ES" type="car" from="69366770#0" to="-69366785#4" begin="0" end="3600" vehsPerHour="25" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_EW" type="car" from="69366770#0" to="69366770#3" begin="0" end="3600" vehsPerHour="563" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_SN" type="car" from="69366736#0" to="69709913#0" begin="0" end="3600" vehsPerHour="310" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_SE" type="car" from="69366736#0" to="-69366770#2" begin="0" end="3600" vehsPerHour="55" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_SW" type="car" from="69366736#0" to="69366770#3" begin="0" end="3600" vehsPerHour="330" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_WN" type="car" from="-69709912#6" to="69709913#0" begin="0" end="3600" vehsPerHour="153" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_WE" type="car" from="-69709912#6" to="-69366770#2" begin="0" end="3600" vehsPerHour="485" departLane="best" departSpeed="max" />
-    <flow id="f_257288852_WS" type="car" from="-69709912#6" to="-69366785#4" begin="0" end="3600" vehsPerHour="192" departLane="best" departSpeed="max" />
-    <flow id="f_269822794_NE" type="car" from="-69366785#4" to="-24836121#1" begin="0" end="3600" vehsPerHour="123" departLane="best" departSpeed="max" />
-    <flow id="f_269822794_NS" type="car" from="-69366785#4" to="-24836123#17" begin="0" end="3600" vehsPerHour="310" departLane="best" departSpeed="max" />
-    <flow id="f_269822794_EN" type="car" from="24836121#0" to="69366736#0" begin="0" end="3600" vehsPerHour="257" departLane="best" departSpeed="max" />
-    <flow id="f_269822794_ES" type="car" from="24836121#0" to="-24836123#17" begin="0" end="3600" vehsPerHour="29" departLane="best" departSpeed="max" />
-    <flow id="f_269822794_SN" type="car" from="24836123#12" to="69366736#0" begin="0" end="3600" vehsPerHour="323" departLane="best" departSpeed="max" />
-    <flow id="f_269822794_SE" type="car" from="24836123#12" to="-24836121#1" begin="0" end="3600" vehsPerHour="41" departLane="best" departSpeed="max" />
 </routes>

@@ -92,6 +92,32 @@ EDGE_MAPPING = {
 }
 
 
+# =====================================================
+# Directional demand for the 6-intersection arterial corridor
+# (Zone A: 375615699-375495905-257287343-257287339-5269551177-257178148)
+#
+# Not backed by field counts (only the 2 junctions above are calibrated) -
+# this is a synthetic commute-style demand added specifically to give
+# coordinated / green-wave control something to exploit along the corridor.
+# Edges are exterior entry/exit points so vehicles are forced through the
+# full chain of 6 traffic lights. Document as an assumption/limitation.
+# =====================================================
+CORRIDOR_ROUTE = {
+    # into 375615699 (from 8606909796) -> out of 257178148 (towards 269822934)
+    "eastbound": ("69366779#4", "-69709907#0"),
+    # into 257178148 (from 269822934) -> out of 375615699 (towards 8606909796)
+    "westbound": ("436969362#2", "-69366779#4"),
+}
+
+CORRIDOR_DEMAND = {
+    # Asymmetric commute pattern: heavy inbound (eastbound) in the morning,
+    # heavy outbound (westbound) in the evening, balanced at midday.
+    "morning": {"eastbound": 300, "westbound": 80},
+    "midday":  {"eastbound": 150, "westbound": 150},
+    "evening": {"eastbound": 90,  "westbound": 320},
+}
+
+
 def get_target_edges():
     """Get all incoming/outgoing edges attached to our 2 calibrated intersections."""
     target_edges = set()
@@ -156,10 +182,43 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
             
             flow_count += 1
             total_vph += vph
-    # 2. Add background traffic AFTER our flows
-    # Alternatively, we could save flows to a separate file, but placing them first is fine
-    # Wait, SUMO strictly enforces time-ordering for <vehicle depart="...">
-    # But <flow begin="0"> are evaluated continuously. It's best if flows are at the top.
+
+    # 2. Add directional corridor demand for the 6-intersection arterial
+    #    (375615699<->375495905<->257287343<->257287339<->5269551177<->257178148).
+    #    Background trips from randomTrips.py have scattered OD pairs with no
+    #    dominant direction, so a coordinated policy has nothing consistent to
+    #    exploit there. These flows give the corridor a directional commute
+    #    pattern (peaks reverse between morning/evening) so green-wave
+    #    coordination has a real signal to learn, instead of only existing on
+    #    the 2 field-calibrated junctions. MUST be added here (begin="0"),
+    #    before the background <vehicle> block below - SUMO's incremental
+    #    route loader requires elements in non-decreasing depart/begin order,
+    #    and a flow appended after depart="3597" vehicles gets silently
+    #    dropped under --ignore-route-errors (verified empirically: 0 vehicles
+    #    were emitted when this was placed after the background block).
+    corridor_demand = CORRIDOR_DEMAND.get(scenario, {})
+    for direction, vph in corridor_demand.items():
+        if vph <= 0:
+            continue
+        from_edge, to_edge = CORRIDOR_ROUTE[direction]
+        flow_id = f"f_corridor_{direction}"
+        ET.SubElement(root, "flow", {
+            "id": flow_id,
+            "type": "car",
+            "from": from_edge,
+            "to": to_edge,
+            "begin": "0",
+            "end": str(sim_duration),
+            "vehsPerHour": str(vph),
+            "departLane": "best",
+            "departSpeed": "max"
+        })
+        flow_count += 1
+        total_vph += vph
+        print(f"  [Corridor] {direction}: {vph} veh/hr")
+
+    # 3. Add background traffic AFTER our flows (all begin="0" flows above
+    #    must precede any <vehicle depart="..."> for SUMO's time-ordering rule)
     target_edges = get_target_edges()
     if os.path.exists(background_file):
         try:
@@ -197,46 +256,7 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
             print(f"  [Background] Added {bg_added} vehicles, skipped {bg_skipped} (would interfere with calibrated junctions)")
         except Exception as e:
             print(f"  Warning: Could not parse background file {background_file}: {e}")
-            
-    # 2. Add our calibrated flows for the 2 intersections
-    for junction_id, junction_data in TURNING_COUNTS.items():
-        if scenario not in junction_data:
-            continue
-            
-        counts = junction_data[scenario]
-        edges = EDGE_MAPPING[junction_id]
-        
-        for movement, vph in counts.items():
-            if vph <= 0:
-                continue
-                
-            from_dir, to_dir = movement.split("->")
-            
-            from_edge = edges["incoming"].get(from_dir)
-            to_edge = edges["outgoing"].get(to_dir)
-            
-            if from_edge is None or to_edge is None:
-                print(f"  Warning: Could not map {movement} at junction {junction_id}")
-                continue
-            
-            # We don't need a static route because the edges are connected by an internal junction edge
-            # By using a 'flow' with 'from' and 'to' attributes (instead of 'route'),
-            # SUMO dynamically generates the path during simulation including the internal junction edge.
-            flow_id = f"f_{junction_id}_{from_dir}{to_dir}"
-            ET.SubElement(root, "flow", {
-                "id": flow_id,
-                "type": "car",
-                "from": from_edge,
-                "to": to_edge,
-                "begin": "0",
-                "end": str(sim_duration),
-                "vehsPerHour": str(vph),
-                "departLane": "best",
-                "departSpeed": "max"
-            })
-            flow_count += 1
-            total_vph += vph
-    
+
     # Write XML with proper formatting
     ET.indent(root, space="    ")
     tree = ET.ElementTree(root)

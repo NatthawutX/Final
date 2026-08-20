@@ -11,6 +11,10 @@ def main():
     parser.add_argument("--algo", type=str, default="PPO", choices=["PPO", "DQN", "A2C", "QRDQN", "SAC"], help="RL Algorithm to use")
     parser.add_argument("--gui", action="store_true", help="Run SUMO with GUI to visualize the agents")
     parser.add_argument("--episodes", type=int, default=1, help="Number of simulation episodes to run")
+    parser.add_argument("--reward-mode", type=str, default="local", choices=["local", "team", "mixed"],
+                         help="Must match the reward mode the model was trained with")
+    parser.add_argument("--reward-alpha", type=float, default=0.5,
+                         help="Must match the --reward-alpha the model was trained with (if --reward-mode=mixed)")
     args = parser.parse_args()
 
     # Create PettingZoo Parallel Env
@@ -18,12 +22,14 @@ def main():
         "net_file": "map.net.xml",
         "route_file": "routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml",
         "use_gui": args.gui,
-        "sim_max_time": 3600
+        "sim_max_time": 3600,
+        "reward_mode": args.reward_mode,
+        "reward_alpha": args.reward_alpha,
     }
-    
+
     # Initialize Base Environment
     env = env_creator(env_config)
-    
+
     # Apply SuperSuit Wrapper for Parameter Sharing (Same as Training)
     env = ss.pad_observations_v0(env)
     env = ss.pad_action_space_v0(env)
@@ -31,9 +37,10 @@ def main():
     env = ss.concat_vec_envs_v1(env, num_vec_envs=1, num_cpus=1, base_class='stable_baselines3')
 
     # Load Model (Prioritize the Best Model from EvalCallback)
-    model_path = f"models_sb3/{args.algo}/best_model.zip"
+    algo_dir = args.algo if args.reward_mode == "local" else f"{args.algo}_{args.reward_mode}"
+    model_path = f"models_sb3/{algo_dir}/best_model.zip"
     if not os.path.exists(model_path):
-        model_path = f"models_sb3/{args.algo}/{args.algo}_final.zip"
+        model_path = f"models_sb3/{algo_dir}/{args.algo}_final.zip"
         
     if not os.path.exists(model_path):
         print(f"Error: Could not find trained model at '{model_path}'. Please train the model first.")
