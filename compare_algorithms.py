@@ -57,8 +57,13 @@ def eval_all_scenarios(eval_env, predict_fn, agents, n_seeds):
     }
 
 
-def eval_mappo(actor_path, env_config, device, n_seeds):
-    eval_env = env_creator(env_config)
+# ---------------------------------------------------------------------------
+# Policy loaders. Factored out so evaluate_metrics.py (Phase G) drives the
+# exact same policies through a different measuring stick, with no second
+# copy of the loading logic to drift out of sync.
+# ---------------------------------------------------------------------------
+
+def make_mappo_predict_fn(actor_path, eval_env, device):
     agents = eval_env.possible_agents
     n_agents = len(agents)
     actor = Actor(eval_env.max_obs_dim, n_agents).to(device)
@@ -74,19 +79,15 @@ def eval_mappo(actor_path, env_config, device, n_seeds):
         actions_np = actions_t.cpu().numpy()
         return {agents[j]: int(actions_np[j]) for j in range(n_agents)}
 
-    results = eval_all_scenarios(eval_env, predict_fn, agents, n_seeds)
-    eval_env.close()
-    return results
+    return predict_fn
 
 
-def eval_sb3(model_path, algo, env_config, n_seeds):
+def make_sb3_predict_fn(model_path, algo, eval_env):
     from stable_baselines3 import PPO, DQN, A2C
     from sb3_contrib import QRDQN
 
     loaders = {"PPO": PPO, "DQN": DQN, "A2C": A2C, "QRDQN": QRDQN}
     model = loaders[algo].load(model_path)
-
-    eval_env = env_creator(env_config)
     agents = eval_env.possible_agents
 
     def predict_fn(obs_dict):
@@ -100,22 +101,37 @@ def eval_sb3(model_path, algo, env_config, n_seeds):
             actions[a] = int(action)
         return actions
 
-    results = eval_all_scenarios(eval_env, predict_fn, agents, n_seeds)
+    return predict_fn
+
+
+def make_fixed_time_predict_fn(eval_env):
+    """No RL - the env's default program (native SUMO tlLogic, untouched) as a
+    sanity floor. Action 0 = "extend current green", so we never call setPhase
+    and the network's own fixed program runs untouched."""
+    agents = eval_env.possible_agents
+    return lambda obs_dict: {a: 0 for a in agents}
+
+
+def eval_mappo(actor_path, env_config, device, n_seeds):
+    eval_env = env_creator(env_config)
+    predict_fn = make_mappo_predict_fn(actor_path, eval_env, device)
+    results = eval_all_scenarios(eval_env, predict_fn, eval_env.possible_agents, n_seeds)
+    eval_env.close()
+    return results
+
+
+def eval_sb3(model_path, algo, env_config, n_seeds):
+    eval_env = env_creator(env_config)
+    predict_fn = make_sb3_predict_fn(model_path, algo, eval_env)
+    results = eval_all_scenarios(eval_env, predict_fn, eval_env.possible_agents, n_seeds)
     eval_env.close()
     return results
 
 
 def eval_fixed_time_baseline(env_config, n_seeds):
-    """No RL - the env's default program (native SUMO tlLogic, untouched) as
-    a sanity floor. Actions are irrelevant since we never call setPhase; we
-    just let the network's own program run and read off the local reward."""
     eval_env = env_creator(env_config)
-    agents = eval_env.possible_agents
-
-    def predict_fn(obs_dict):
-        return {a: 0 for a in agents}  # action 0 = "extend current green" - never switches away from native program
-
-    results = eval_all_scenarios(eval_env, predict_fn, agents, n_seeds)
+    predict_fn = make_fixed_time_predict_fn(eval_env)
+    results = eval_all_scenarios(eval_env, predict_fn, eval_env.possible_agents, n_seeds)
     eval_env.close()
     return results
 

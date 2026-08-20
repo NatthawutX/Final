@@ -32,9 +32,16 @@ class SumoMultiAgentEnv(ParallelEnv):
     def __init__(self, net_file="map.net.xml", route_file="routes.rou.xml",
                  target_tls=None, use_gui=False, sim_max_time=3600,
                  reward_mode="local", reward_alpha=0.5,
-                 max_neighbors=None, label=None, seed=None):
+                 max_neighbors=None, label=None, seed=None,
+                 tripinfo_file=None):
         super().__init__()
         self.net_file = net_file
+
+        # Phase G: when set, SUMO writes a per-vehicle tripinfo XML for the
+        # episode (travel time, stop count, time loss). Opt-in and off during
+        # training - it costs one file write per episode and is only needed by
+        # the evaluation scripts. See traffic_metrics.py.
+        self.tripinfo_file = tripinfo_file
 
         # Support multiple route files separated by comma (e.g. for different scenarios)
         self.route_files = route_file.split(',') if isinstance(route_file, str) else list(route_file)
@@ -129,8 +136,16 @@ class SumoMultiAgentEnv(ParallelEnv):
                 if link:
                     incoming_lanes.add(link[0][0])
                     outgoing_lanes.add(link[0][1])
-            self.tls_lanes[tls_id] = list(incoming_lanes)
-            self.tls_outgoing_lanes[tls_id] = list(outgoing_lanes)
+            # MUST be sorted, for the same reason self.tls_neighbors is below:
+            # list(set_of_strings) iterates in hash order, and Python
+            # randomizes string hashing per process (PYTHONHASHSEED). Without
+            # sorting, every process gets a DIFFERENT lane order, so
+            # _compute_observation() feeds the policy its queue-length
+            # features permuted differently in each run - training used one
+            # arbitrary permutation, evaluation another, and results were
+            # irreproducible across processes.
+            self.tls_lanes[tls_id] = sorted(incoming_lanes)
+            self.tls_outgoing_lanes[tls_id] = sorted(outgoing_lanes)
 
         # 3. Build neighbor adjacency map using network topology
         #    Two TLS are neighbors if connected via a direct edge
@@ -237,6 +252,15 @@ class SumoMultiAgentEnv(ParallelEnv):
             "--time-to-teleport", "300",
             "--seed", str(sumo_seed)
         ]
+
+        if self.tripinfo_file:
+            # write-unfinished is essential for a FAIR comparison: without it,
+            # vehicles still stuck in the network when the episode ends are
+            # simply absent from the file, so a policy that gridlocks traffic
+            # gets scored only on the lucky vehicles that escaped and looks
+            # BETTER than one that cleared everything. Survivorship bias.
+            sumo_cmd += ["--tripinfo-output", self.tripinfo_file,
+                         "--tripinfo-output.write-unfinished", "true"]
 
         traci.start(sumo_cmd, label=self.label)
         self.conn = traci.getConnection(self.label)
