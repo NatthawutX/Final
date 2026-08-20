@@ -105,11 +105,24 @@ def make_sb3_predict_fn(model_path, algo, eval_env):
 
 
 def make_fixed_time_predict_fn(eval_env):
-    """No RL - the env's default program (native SUMO tlLogic, untouched) as a
-    sanity floor. Action 0 = "extend current green", so we never call setPhase
-    and the network's own fixed program runs untouched."""
+    """No RL, action 0 everywhere = "extend current green". The env's max_green
+    safety net still forces a switch at 60s, so this is effectively a 60s
+    fixed-cycle controller."""
     agents = eval_env.possible_agents
     return lambda obs_dict: {a: 0 for a in agents}
+
+
+def make_always_switch_predict_fn(eval_env):
+    """No RL, action 1 everywhere = advance a phase at every decision point,
+    i.e. a fixed 15s (decision_interval) cycle.
+
+    This is not a strawman - it is the control condition. A trained A2C policy
+    was measured emitting action 1 on 100% of decisions with 0% sensitivity to
+    its observations, meaning it had collapsed onto exactly this controller.
+    Any learned policy that cannot beat this row has not learned to use traffic
+    state, however good its reward looks."""
+    agents = eval_env.possible_agents
+    return lambda obs_dict: {a: 1 for a in agents}
 
 
 def eval_mappo(actor_path, env_config, device, n_seeds):
@@ -131,6 +144,14 @@ def eval_sb3(model_path, algo, env_config, n_seeds):
 def eval_fixed_time_baseline(env_config, n_seeds):
     eval_env = env_creator(env_config)
     predict_fn = make_fixed_time_predict_fn(eval_env)
+    results = eval_all_scenarios(eval_env, predict_fn, eval_env.possible_agents, n_seeds)
+    eval_env.close()
+    return results
+
+
+def eval_always_switch_baseline(env_config, n_seeds):
+    eval_env = env_creator(env_config)
+    predict_fn = make_always_switch_predict_fn(eval_env)
     results = eval_all_scenarios(eval_env, predict_fn, eval_env.possible_agents, n_seeds)
     eval_env.close()
     return results
@@ -163,8 +184,10 @@ def main():
     results = {}
 
     if not args.skip_baseline:
-        print(f">> Evaluating fixed-time baseline (no RL), {n_seeds} seeds/scenario...")
-        results["Fixed-time baseline"] = eval_fixed_time_baseline(env_config, n_seeds)
+        print(f">> Evaluating fixed-time baseline (no RL, 60s cycle), {n_seeds} seeds/scenario...")
+        results["Fixed-time (60s)"] = eval_fixed_time_baseline(env_config, n_seeds)
+        print(f">> Evaluating always-switch control (no RL, 15s cycle), {n_seeds} seeds/scenario...")
+        results["Always-switch (15s)"] = eval_always_switch_baseline(env_config, n_seeds)
 
     if not args.skip_ippo:
         ippo_dir = f"models_sb3/{args.ippo_algo}"

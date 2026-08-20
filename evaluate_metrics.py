@@ -21,7 +21,8 @@ import torch
 
 from sumo_env import env_creator
 from compare_algorithms import (BASE_SEEDS, make_mappo_predict_fn,
-                                make_sb3_predict_fn, make_fixed_time_predict_fn)
+                                make_sb3_predict_fn, make_fixed_time_predict_fn,
+                                make_always_switch_predict_fn)
 from traffic_metrics import (SpillbackMonitor, parse_tripinfo, summarize_tripinfo,
                              METRIC_SPEC, format_metric)
 
@@ -113,6 +114,9 @@ def build_method_registry(device):
     """label -> factory(eval_env) -> predict_fn, for every model present on disk."""
     registry = {}
     registry["Fixed-time"] = make_fixed_time_predict_fn
+    # control condition: the degenerate 15s cycle that a collapsed policy
+    # reduces to (see make_always_switch_predict_fn)
+    registry["Always-switch"] = make_always_switch_predict_fn
 
     for algo, label in [("PPO", "IPPO"), ("A2C", "IA2C"),
                         ("DQN", "IDQN"), ("QRDQN", "IQRDQN")]:
@@ -120,7 +124,11 @@ def build_method_registry(device):
         if path:
             registry[label] = (lambda p, a: (lambda env: make_sb3_predict_fn(p, a, env)))(path, algo)
 
-    for run_name in ("MAPPO", "MAPPO_lowent", "MAPPO_ent003", "MAPPO_team", "MAPPO_mixed"):
+    import glob
+    for d in sorted(glob.glob("models_mappo/*")):
+        if not os.path.isdir(d):
+            continue
+        run_name = os.path.basename(d)
         path = resolve_mappo_path(run_name)
         if path:
             registry[run_name] = (lambda p: (lambda env: make_mappo_predict_fn(p, env, device)))(path)
