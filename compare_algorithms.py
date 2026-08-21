@@ -29,7 +29,7 @@ import numpy as np
 import torch
 
 from sumo_env import env_creator
-from mappo_model import Actor, agent_onehot_matrix
+from mappo_model import agent_onehot_matrix, load_actor
 
 # Fixed base seeds - same across every method/run of this script, so all
 # methods are judged against identical traffic randomness per scenario.
@@ -66,9 +66,8 @@ def eval_all_scenarios(eval_env, predict_fn, agents, n_seeds):
 def make_mappo_predict_fn(actor_path, eval_env, device):
     agents = eval_env.possible_agents
     n_agents = len(agents)
-    actor = Actor(eval_env.max_obs_dim, n_agents).to(device)
-    actor.load_state_dict(torch.load(actor_path, map_location=device))
-    actor.eval()
+    # handles both the shared and the per-intersection (independent) layouts
+    actor = load_actor(actor_path, eval_env.max_obs_dim, n_agents, device=device)
     agent_ids = agent_onehot_matrix(n_agents, device=device)
 
     def predict_fn(obs_dict):

@@ -28,7 +28,8 @@ import torch
 import torch.nn as nn
 
 from sumo_env import env_creator
-from mappo_model import Actor, CentralizedCritic, agent_onehot_matrix
+from mappo_model import (Actor, IndependentActors, CentralizedCritic,
+                         agent_onehot_matrix, make_actor)
 
 
 class RunningMeanStd:
@@ -141,6 +142,13 @@ def main():
     parser.add_argument("--ent-coef", type=float, default=0.01)
     parser.add_argument("--vf-coef", type=float, default=0.5)
     parser.add_argument("--max-grad-norm", type=float, default=0.5)
+    parser.add_argument("--actor-mode", type=str, default="shared",
+                        choices=["shared", "independent"],
+                        help="shared: one parameter-shared actor for all intersections "
+                             "(told who it is via an agent-id one-hot). independent: a "
+                             "separate network per intersection - each junction gets its "
+                             "own brain and its own deployable file, at the cost of each "
+                             "network seeing ~1/N of the experience.")
     parser.add_argument("--reward-mode", type=str, default="local", choices=["local", "team", "mixed"])
     parser.add_argument("--reward-alpha", type=float, default=0.5)
     parser.add_argument("--run-name", type=str, default=None,
@@ -192,7 +200,7 @@ def main():
     state_dim = envs[0].state_space.shape[0]
 
     device = torch.device(args.device)
-    actor = Actor(obs_dim, n_agents).to(device)
+    actor = make_actor(args.actor_mode, obs_dim, n_agents).to(device)
     critic = CentralizedCritic(state_dim, n_agents).to(device)
     optimizer = torch.optim.Adam(list(actor.parameters()) + list(critic.parameters()), lr=args.lr)
 
@@ -414,6 +422,13 @@ def main():
                     torch.save(actor.state_dict(), best_actor_path)
                     torch.save(critic.state_dict(), best_critic_path)
                     print(f"  >> New best model saved to {best_actor_path}")
+                    # Keep per_agent/ mirroring best_actor.pt, since that is the
+                    # checkpoint every evaluation script uses and therefore the
+                    # one that should be deployed. Exporting from the FINAL
+                    # weights instead would ship a different (worse) controller
+                    # than the numbers reported for the run.
+                    if isinstance(actor, IndependentActors):
+                        actor.save_per_agent(os.path.join(models_dir, "per_agent"), agents)
                 else:
                     no_improve += 1
                     print(f"  >> No improvement ({no_improve}/{args.patience})")
@@ -426,6 +441,15 @@ def main():
         torch.save(actor.state_dict(), final_actor_path)
         torch.save(critic.state_dict(), final_critic_path)
         print(f">> Final model saved to {final_actor_path}")
+
+        # Per-intersection files for the FINAL weights go to their own folder.
+        # per_agent/ is left mirroring best_actor.pt (written at each new best)
+        # because that is the checkpoint the reported numbers refer to.
+        if isinstance(actor, IndependentActors):
+            deploy_dir = os.path.join(models_dir, "per_agent_final")
+            paths = actor.save_per_agent(deploy_dir, agents)
+            print(f">> Per-intersection actors: {len(paths)} final in {deploy_dir}, "
+                  f"best-checkpoint copies in {os.path.join(models_dir, 'per_agent')}")
 
         if log_rows:
             with open(log_path, "w", newline="") as f:

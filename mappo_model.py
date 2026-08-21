@@ -12,6 +12,8 @@ Effectiveness of PPO in Cooperative Multi-Agent Games"):
     only - it is discarded at deployment, so decentralized execution still
     holds (each traffic light only ever acts on its own local observation).
 """
+import os
+
 import torch
 import torch.nn as nn
 from torch.distributions import Categorical
@@ -28,16 +30,9 @@ def _mlp(in_dim, hidden_sizes, out_dim, activation=nn.Tanh):
     return nn.Sequential(*layers)
 
 
-class Actor(nn.Module):
-    def __init__(self, obs_dim, n_agents, act_dim=2, hidden_sizes=(128, 128), use_agent_id=True):
-        super().__init__()
-        self.use_agent_id = use_agent_id
-        in_dim = obs_dim + (n_agents if use_agent_id else 0)
-        self.body = _mlp(in_dim, hidden_sizes, act_dim)
-
-    def forward(self, obs, agent_onehot=None):
-        x = torch.cat([obs, agent_onehot], dim=-1) if self.use_agent_id else obs
-        return self.body(x)  # logits, shape (B, act_dim)
+class _PolicyBase(nn.Module):
+    """Sampling/eval behaviour shared by both actor layouts. Subclasses only
+    need to implement forward(obs, agent_onehot) -> logits."""
 
     def distribution(self, obs, agent_onehot=None):
         return Categorical(logits=self.forward(obs, agent_onehot))
@@ -50,6 +45,101 @@ class Actor(nn.Module):
             action = dist.sample()
         logprob = dist.log_prob(action)
         return action, logprob
+
+
+class Actor(_PolicyBase):
+    """Shared-weight actor: ONE network for every intersection, told which one
+    it is acting for by an agent-id one-hot appended to the observation.
+
+    Sample-efficient, since every intersection's experience trains the same
+    weights - but it is one brain wearing ten name tags, and deployment ships a
+    single model that all intersections must run."""
+
+    def __init__(self, obs_dim, n_agents, act_dim=2, hidden_sizes=(128, 128), use_agent_id=True):
+        super().__init__()
+        self.use_agent_id = use_agent_id
+        in_dim = obs_dim + (n_agents if use_agent_id else 0)
+        self.body = _mlp(in_dim, hidden_sizes, act_dim)
+
+    def forward(self, obs, agent_onehot=None):
+        x = torch.cat([obs, agent_onehot], dim=-1) if self.use_agent_id else obs
+        return self.body(x)  # logits, shape (B, act_dim)
+
+
+class IndependentActors(_PolicyBase):
+    """One fully separate network per intersection - no shared weights at all.
+
+    Each intersection gets its own brain, free to specialize to that junction's
+    geometry (3-way vs 4-way, differing lane counts and demand), and at
+    deployment each controller runs only its own model file. The cost is data:
+    with N intersections, each network sees roughly 1/N of the experience a
+    shared actor would, so this generally needs a larger step budget.
+
+    No agent-id input is needed here - a dedicated network already knows who it
+    is. agent_onehot is still accepted, used only to route each row to its own
+    sub-network, so this stays a drop-in replacement for Actor.
+    """
+
+    def __init__(self, obs_dim, n_agents, act_dim=2, hidden_sizes=(128, 128)):
+        super().__init__()
+        self.n_agents = n_agents
+        self.act_dim = act_dim
+        self.actors = nn.ModuleList(
+            [_mlp(obs_dim, hidden_sizes, act_dim) for _ in range(n_agents)])
+
+    def forward(self, obs, agent_onehot=None):
+        if agent_onehot is None:
+            raise ValueError("IndependentActors needs agent_onehot to route each "
+                             "row to the right per-intersection network")
+        idx = agent_onehot.argmax(dim=-1)
+        logits = torch.empty(obs.shape[0], self.act_dim,
+                             device=obs.device, dtype=obs.dtype)
+        for a in range(self.n_agents):
+            mask = idx == a
+            if mask.any():
+                logits[mask] = self.actors[a](obs[mask])
+        return logits
+
+    def save_per_agent(self, out_dir, agent_names):
+        """Write one deployable file per intersection: actor_<tls_id>.pt.
+
+        Each file holds only that intersection's weights, so a controller in
+        the field loads its own model and nothing else."""
+        os.makedirs(out_dir, exist_ok=True)
+        paths = []
+        for i, name in enumerate(agent_names):
+            p = os.path.join(out_dir, f"actor_{name}.pt")
+            torch.save(self.actors[i].state_dict(), p)
+            paths.append(p)
+        return paths
+
+
+def make_actor(actor_mode, obs_dim, n_agents, act_dim=2, hidden_sizes=(128, 128)):
+    """actor_mode: "shared" -> Actor, "independent" -> IndependentActors."""
+    if actor_mode == "shared":
+        return Actor(obs_dim, n_agents, act_dim=act_dim, hidden_sizes=hidden_sizes)
+    if actor_mode == "independent":
+        return IndependentActors(obs_dim, n_agents, act_dim=act_dim, hidden_sizes=hidden_sizes)
+    raise ValueError(f"unknown actor_mode {actor_mode!r} (expected 'shared' or 'independent')")
+
+
+def load_actor(path, obs_dim, n_agents, device=None, act_dim=2, hidden_sizes=(128, 128)):
+    """Load a checkpoint written by either actor layout.
+
+    The two layouts have incompatible parameter shapes (the shared actor takes
+    obs_dim + n_agents inputs; each independent network takes obs_dim), so the
+    layout is inferred from the checkpoint's own keys rather than requiring the
+    caller to remember which flag produced it. IndependentActors stores its
+    sub-networks under "actors.<i>."; Actor stores a single "body.".
+    """
+    state = torch.load(path, map_location=device or "cpu")
+    mode = "independent" if any(k.startswith("actors.") for k in state) else "shared"
+    actor = make_actor(mode, obs_dim, n_agents, act_dim=act_dim, hidden_sizes=hidden_sizes)
+    actor.load_state_dict(state)
+    if device is not None:
+        actor = actor.to(device)
+    actor.eval()
+    return actor
 
 
 class CentralizedCritic(nn.Module):
