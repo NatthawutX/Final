@@ -25,6 +25,23 @@ def _next_label():
 
 NEIGHBOR_FEATURES = 3  # [queue, phase, time_since_change] per neighbor slot
 
+# --- Reward weights (see _compute_local_reward) -----------------------------
+# Set from measured per-episode magnitudes (diag_reward_terms.py, morning/seed
+# 10001, summed per agent over 240 steps) so that no single term can dominate
+# the way the old starvation term did at 98% of the signal. Reference episode
+# sums for the always-switch controller, and the contribution each weight then
+# gives it: waiting 309,924 -> 310; queue 6,543 -> 262; worst-lane average wait
+# 6,733 -> 269; pressure 6,706 -> 134; switching 32,760 -> 262. Comparable, with
+# delay slightly leading - and switching now costs ~21% of the total, which is
+# the pressure that removes the "advance every step" degenerate optimum.
+REWARD_W_WAIT = 1.0 / 1000.0
+REWARD_W_QUEUE = 1.0 / 25.0
+REWARD_W_FAIRNESS = 1.0 / 25.0
+REWARD_W_PRESSURE = 1.0 / 50.0
+REWARD_W_SWITCH = 1.0 / 125.0
+REWARD_TELEPORT_PENALTY = 5.0
+REWARD_STARVE_THRESHOLD = 100.0  # seconds of average per-vehicle wait
+
 
 class SumoMultiAgentEnv(ParallelEnv):
     metadata = {'render_modes': ['human', 'rgb_array'], "name": "sumo_marl_v0"}
@@ -305,6 +322,10 @@ class SumoMultiAgentEnv(ParallelEnv):
         # 1. Apply Actions (Determine which agents switch phase)
         # =====================================================
         pending_green_phases = {}
+        # Recorded for the switching (lost-time) term in _compute_local_reward.
+        # Taken from the applied actions rather than inferred from
+        # time_since_last_change, so a forced max_green switch counts too.
+        self._switched_this_step = set()
         for agent, action in actions.items():
 
             # Safety net: force switch if green time exceeded max
@@ -324,6 +345,7 @@ class SumoMultiAgentEnv(ParallelEnv):
                     self.conn.trafficlight.setPhase(agent, yellow_idx)
 
                 pending_green_phases[agent] = next_sumo_phase
+                self._switched_this_step.add(agent)
                 self.tls_phases[agent]['current_green_idx'] = next_green_idx
                 self.tls_phases[agent]['time_since_last_change'] = 0
             # Note: time_since_last_change for extending agents is updated AFTER yellow is determined
@@ -470,44 +492,68 @@ class SumoMultiAgentEnv(ParallelEnv):
         return obs
 
     def _compute_local_reward(self, agent):
-        """Reward: Presslight (delta waiting) + queue penalty + starvation
-        penalty + pressure penalty + teleport penalty. Unchanged from the
-        original per-agent reward - this is `reward_mode="local"`."""
-        current_waiting = 0
-        max_lane_waiting = 0
+        """Per-agent reward (`reward_mode="local"`): a weighted sum of delay,
+        queue, fairness, pressure and switching cost, all as penalties.
 
-        for lane in self.tls_lanes[agent]:
-            lane_wait = self.conn.lane.getWaitingTime(lane)
-            current_waiting += lane_wait
-            if lane_wait > max_lane_waiting:
-                max_lane_waiting = lane_wait
+        Replaces an earlier formulation that had two defects, both measured
+        with diag_reward_terms.py:
 
-        # 1. Base Reward: negative change in total waiting time (Presslight concept)
-        base_reward = self.last_measure[agent]["total_waiting"] - current_waiting
+        1. Its starvation term used `lane.getWaitingTime()`, which SUMO defines
+           as the SUM of waiting times over all vehicles on the lane, not the
+           per-vehicle figure the term intended. Squaring that sum made it
+           98-99% of the entire reward (e.g. 6983s on one lane -> a penalty of
+           19,504 in a single step), drowning out every other term.
+        2. Its primary term was a DELTA in waiting time, which telescopes over
+           an episode and so contributed only ~0.3% of the total.
 
-        # 2. Queue penalty: penalize for total halting vehicles
-        queue_penalty = sum(self.conn.lane.getLastStepHaltingNumber(lane) for lane in self.tls_lanes[agent])
+        Together those made "advance a phase at every opportunity" the globally
+        optimal policy, and three of four SB3 algorithms duly converged onto it
+        with zero sensitivity to their observations. The switching term below
+        is what removes that degenerate optimum: a phase change burns
+        `yellow_duration` seconds in which the intersection serves nobody, and
+        every queued vehicle pays for it - the standard lost-time argument from
+        traffic engineering, not a coefficient tuned until a preferred model won.
+        """
+        lanes = self.tls_lanes[agent]
+        lane_waits = [self.conn.lane.getWaitingTime(l) for l in lanes]
+        veh_counts = [self.conn.lane.getLastStepVehicleNumber(l) for l in lanes]
 
-        # 3. Starvation penalty: exponential if any single lane waits too long
-        starvation_penalty = (max_lane_waiting / 50.0) ** 2
+        # 1. Delay: total vehicle-seconds waiting on this agent's approaches.
+        #    Absolute, not a delta, so it does not telescope away.
+        total_waiting = sum(lane_waits)
 
-        # 4. Pressure penalty: incoming_vehicles - outgoing_vehicles
-        #    High pressure = vehicles piling up, not flowing through = bad
-        incoming_vehicles = sum(self.conn.lane.getLastStepVehicleNumber(lane) for lane in self.tls_lanes[agent])
-        outgoing_vehicles = sum(self.conn.lane.getLastStepVehicleNumber(lane)
-                                 for lane in self.tls_outgoing_lanes.get(agent, []))
-        pressure = max(0, incoming_vehicles - outgoing_vehicles)
+        # 2. Queue: halted vehicles across the approaches.
+        queue = sum(self.conn.lane.getLastStepHaltingNumber(l) for l in lanes)
 
-        # 5. Teleport penalty (Massive negative reward)
-        # If any vehicle in the entire network teleported this step AND this agent
-        # is currently starving vehicles (max waiting > 200s), blame this agent.
-        teleport_penalty = 0
-        if self.step_teleports > 0 and max_lane_waiting > 200:
-            teleport_penalty = 50.0 * self.step_teleports
+        # 3. Fairness: per-vehicle average wait on the worst-served approach,
+        #    so one starved direction is penalized even when the total looks fine.
+        worst_avg_wait = max((w / c if c > 0 else 0.0)
+                             for w, c in zip(lane_waits, veh_counts)) if lanes else 0.0
 
-        self.last_measure[agent]["total_waiting"] = current_waiting
+        # 4. Pressure: vehicles arriving faster than they leave.
+        outgoing = sum(self.conn.lane.getLastStepVehicleNumber(l)
+                       for l in self.tls_outgoing_lanes.get(agent, []))
+        pressure = max(0, sum(veh_counts) - outgoing)
 
-        return (base_reward - (0.5 * queue_penalty) - starvation_penalty - (0.3 * pressure) - teleport_penalty) / 100.0
+        # 5. Switching lost time: yellow_duration seconds of dead capacity,
+        #    charged against everyone currently queued.
+        switch_cost = (self.yellow_duration * queue
+                       if agent in getattr(self, "_switched_this_step", ()) else 0.0)
+
+        # 6. Teleport: SUMO removed a gridlocked vehicle while this agent was
+        #    starving an approach, so blame this agent.
+        teleport_penalty = 0.0
+        if self.step_teleports > 0 and worst_avg_wait > REWARD_STARVE_THRESHOLD:
+            teleport_penalty = REWARD_TELEPORT_PENALTY * self.step_teleports
+
+        self.last_measure[agent]["total_waiting"] = total_waiting
+
+        return -(REWARD_W_WAIT * total_waiting
+                 + REWARD_W_QUEUE * queue
+                 + REWARD_W_FAIRNESS * worst_avg_wait
+                 + REWARD_W_PRESSURE * pressure
+                 + REWARD_W_SWITCH * switch_cost
+                 + teleport_penalty)
 
     def observation_space(self, agent):
         return self.observation_spaces[agent]
