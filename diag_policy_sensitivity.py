@@ -98,7 +98,7 @@ def main():
 
     for run_name in [r.strip() for r in args.mappo.split(",") if r.strip()]:
         import os
-        from mappo_model import Actor, agent_onehot_matrix
+        from mappo_model import agent_onehot_matrix, load_actor
         path = None
         for c in ("best_actor.pt", "mappo_actor_final.pt"):
             p = os.path.join(f"models_mappo/{run_name}", c)
@@ -111,9 +111,8 @@ def main():
 
         env = env_creator(env_config)
         n = len(env.possible_agents)
-        actor = Actor(env.max_obs_dim, n)
-        actor.load_state_dict(torch.load(path, map_location="cpu"))
-        actor.eval()
+        # works for both the shared and per-intersection actor layouts
+        actor = load_actor(path, env.max_obs_dim, n)
         ids = agent_onehot_matrix(n)
 
         def predict_batch(arr, _a=actor, _i=ids):

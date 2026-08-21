@@ -465,11 +465,26 @@ def main():
         eval_env.close()
 
 
-def run_eval_episode(eval_env, actor, agent_ids, agents, device, route_idx=None, deterministic=True):
+# Fixed SUMO seeds for training-time evaluation, one per scenario.
+# Deliberately NOT the BASE_SEEDS used by compare_algorithms.py: selecting the
+# best checkpoint on the same traffic the final comparison reports would be
+# selecting on the test set. These stay a held-out validation set instead.
+EVAL_SEEDS = (777001, 777002, 777003)
+
+
+def run_eval_episode(eval_env, actor, agent_ids, agents, device, route_idx=None,
+                     deterministic=True, seed=None):
     """One full episode, deterministic policy, scored on the raw local reward
     (independent of whatever --reward-mode this run was trained with) so
-    runs across different reward modes stay comparable on one yardstick."""
-    obs_dict, _ = eval_env.reset(options=({"route_idx": route_idx} if route_idx is not None else None))
+    runs across different reward modes stay comparable on one yardstick.
+
+    `seed` pins SUMO's own simulation randomness. Without it, fixing route_idx
+    is not enough for a repeatable episode - reset() draws a fresh SUMO seed
+    from the env's RNG, and that alone moves the score enough to make the
+    best-checkpoint choice and the early-stopping counter respond to luck
+    rather than to the policy."""
+    options = {"route_idx": route_idx} if route_idx is not None else None
+    obs_dict, _ = eval_env.reset(seed=seed, options=options)
     total = 0.0
     n_agents = len(agents)
     while eval_env.agents:
@@ -491,9 +506,12 @@ def run_full_eval(eval_env, actor, agent_ids, agents, device, deterministic=True
     swings the raw episode return by thousands, unrelated to policy quality.
     Averaging over all 3 scenarios every time removes that confound so
     successive eval_score values are actually comparable, which both the
-    best-model checkpoint and the early-stopping patience counter depend on."""
+    best-model checkpoint and the early-stopping patience counter depend on.
+    Each scenario also runs on a fixed SUMO seed (EVAL_SEEDS), so the only
+    thing that varies between two evals is the policy itself."""
     scores = [
-        run_eval_episode(eval_env, actor, agent_ids, agents, device, route_idx=i, deterministic=deterministic)
+        run_eval_episode(eval_env, actor, agent_ids, agents, device, route_idx=i,
+                         deterministic=deterministic, seed=EVAL_SEEDS[i % len(EVAL_SEEDS)])
         for i in range(len(eval_env.route_files))
     ]
     return float(np.mean(scores))
