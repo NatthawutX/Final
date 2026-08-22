@@ -5,8 +5,8 @@ Only the actor is loaded - the centralized critic is a training-time-only
 component and is never needed for decentralized execution.
 
 Usage:
-    python evaluate_mappo.py --gui --episodes 1
-    python evaluate_mappo.py --reward-mode team --episodes 3
+    python evaluate_mappo.py --gui --run-name MAPPO_mixed
+    python evaluate_mappo.py --gui --run-name MAPPO_independent --route-idx 2
 """
 import argparse
 import os
@@ -16,22 +16,30 @@ import numpy as np
 import torch
 
 from sumo_env import env_creator
-from mappo_model import Actor, agent_onehot_matrix
+from mappo_model import agent_onehot_matrix, load_actor
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gui", action="store_true", help="Run SUMO with GUI to visualize the agents")
     parser.add_argument("--episodes", type=int, default=1, help="Number of simulation episodes to run")
+    parser.add_argument("--run-name", type=str, default=None,
+                         help="Which models_mappo/<run-name>/ to load, e.g. MAPPO_independent or "
+                              "MAPPO_mixed. Prefer this - it names the run directly. Note the bare "
+                              "'MAPPO' directory holds a pre-2026-08-21 model trained on the old "
+                              "reward and a buggy observation layout; do not use it.")
     parser.add_argument("--reward-mode", type=str, default="local", choices=["local", "team", "mixed"],
-                         help="Which trained MAPPO run to load (models_mappo/MAPPO[_reward-mode]/)")
+                         help="Legacy fallback, used only when --run-name is omitted.")
     parser.add_argument("--deterministic", action="store_true", default=True,
                          help="Greedy action selection (default: on)")
     parser.add_argument("--route-idx", type=int, default=None,
                          help="Force a specific scenario (0=morning, 1=midday, 2=evening); default: random each episode")
     args = parser.parse_args()
 
-    algo_dir = "MAPPO" if args.reward_mode == "local" else f"MAPPO_{args.reward_mode}"
+    if args.run_name:
+        algo_dir = args.run_name
+    else:
+        algo_dir = "MAPPO" if args.reward_mode == "local" else f"MAPPO_{args.reward_mode}"
     models_dir = os.path.join("models_mappo", algo_dir)
     actor_path = os.path.join(models_dir, "best_actor.pt")
     if not os.path.exists(actor_path):
@@ -52,10 +60,10 @@ def main():
     obs_dim = env.max_obs_dim
 
     device = torch.device("cpu")
-    actor = Actor(obs_dim, n_agents).to(device)
     print(f"\n>> Loading MAPPO actor from '{actor_path}'...")
-    actor.load_state_dict(torch.load(actor_path, map_location=device))
-    actor.eval()
+    # load_actor infers the layout (shared vs per-intersection) from the file
+    actor = load_actor(actor_path, obs_dim, n_agents, device=device)
+    print(f">> Layout: {type(actor).__name__}")
 
     agent_ids = agent_onehot_matrix(n_agents, device=device)
 
