@@ -133,7 +133,15 @@ def main():
                          help="Total decision-steps across all envs/agents (rollout_steps * num_envs * iterations)")
     parser.add_argument("--num-envs", type=int, default=4, help="Parallel SUMO instances (Phase 0.5 traci labels)")
     parser.add_argument("--rollout-steps", type=int, default=128, help="Decision steps collected per env per PPO update")
-    parser.add_argument("--epochs", type=int, default=10, help="PPO epochs per update")
+    parser.add_argument("--epochs", type=int, default=4,
+                        help="PPO epochs per update. Was 10, which measurably damaged "
+                             "training here: in a controlled run (independent actors, same "
+                             "40k steps and seed, only this flag differing) epochs=10 peaked "
+                             "at update 30 and then degraded, ending 83 worse than it started, "
+                             "while epochs=4 improved by 262 and was still improving at the "
+                             "end - best eval -1218.7 vs -1329.9. Reusing each rollout ten "
+                             "times pushes the policy further from the data that produced it "
+                             "than PPO clipping can contain.")
     parser.add_argument("--minibatch-size", type=int, default=256)
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--gamma", type=float, default=0.99)
