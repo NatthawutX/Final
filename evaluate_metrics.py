@@ -110,6 +110,24 @@ def resolve_mappo_path(run_name):
     return None
 
 
+def resolve_vdn_path(run_name):
+    """VDN/QMIX checkpoints load through make_mappo_predict_fn unchanged.
+
+    Not a coincidence and not a hack: a value-decomposition agent acts by
+    taking argmax over its per-agent Q values, and load_actor + act(
+    deterministic=True) takes argmax over the network's outputs. Same network
+    layout (mappo_model.PerAgentMLPs), same argmax, so the evaluation path is
+    literally identical - which also means the comparison cannot be biased by
+    the two families being driven through different code.
+    """
+    d = f"models_vdn/{run_name}"
+    for candidate in ("best_actor.pt", "qnet_final.pt"):
+        p = os.path.join(d, candidate)
+        if os.path.exists(p):
+            return p
+    return None
+
+
 def build_method_registry(device):
     """label -> factory(eval_env) -> predict_fn, for every model present on disk."""
     registry = {}
@@ -133,7 +151,34 @@ def build_method_registry(device):
         if path:
             registry[run_name] = (lambda p: (lambda env: make_mappo_predict_fn(p, env, device)))(path)
 
+    for d in sorted(glob.glob("models_vdn/*")):
+        if not os.path.isdir(d):
+            continue
+        run_name = os.path.basename(d)
+        path = resolve_vdn_path(run_name)
+        if path:
+            registry[run_name] = (lambda p: (lambda env: make_mappo_predict_fn(p, env, device)))(path)
+
     return registry
+
+
+def write_raw_csv(path, results):
+    """One row per (method, scenario, seed, metric).
+
+    Everything downstream - the significance tests and the thesis figures -
+    reads this file rather than re-running the simulation, so a plot and the
+    p-value printed next to it can never come from different runs.
+    """
+    import csv
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["method", "scenario", "seed", "metric", "value"])
+        for method, per_scenario in results.items():
+            for si, per_seed in per_scenario.items():
+                for k, metrics in enumerate(per_seed):
+                    for metric_name, value in metrics.items():
+                        w.writerow([method, SCENARIO_NAMES[si], BASE_SEEDS[k],
+                                    metric_name, value])
 
 
 def print_table(metric_name, label, lower_is_better, results):
@@ -162,6 +207,9 @@ def main():
                         help="Comma-separated subset of method labels to run (default: everything found on disk)")
     parser.add_argument("--tripinfo-dir", type=str, default="run_logs",
                         help="Scratch directory for the per-episode tripinfo file")
+    parser.add_argument("--csv-out", type=str, default="results_metrics.csv",
+                        help="Raw per-episode metrics, read by analyze_results.py "
+                             "for the significance tests and figures")
     args = parser.parse_args()
 
     n_seeds = min(args.n_seeds, len(BASE_SEEDS))
@@ -196,6 +244,11 @@ def main():
     print("=" * 74)
     for metric_name, label, lower_is_better in METRIC_SPEC:
         print_table(metric_name, label, lower_is_better, results)
+
+    if args.csv_out:
+        write_raw_csv(args.csv_out, results)
+        print(f"\n>> Raw per-episode metrics written to {args.csv_out}")
+        print(f">> Significance tests and figures: python analyze_results.py")
 
     print("\n" + "=" * 74)
     print(f"({n_seeds} fixed SUMO seeds per scenario, mean across seeds)")

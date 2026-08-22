@@ -66,7 +66,58 @@ class Actor(_PolicyBase):
         return self.body(x)  # logits, shape (B, act_dim)
 
 
-class IndependentActors(_PolicyBase):
+class PerAgentMLPs(nn.Module):
+    """N fully separate MLPs, one per intersection, routed by agent-id one-hot.
+
+    Holds no assumption about what the outputs mean - MAPPO reads them as
+    action logits (IndependentActors below), VDN/QMIX read them as per-agent
+    Q-values (vdn_model.AgentQNetworks). Both share the same routing and the
+    same per-intersection export, which is what makes a VDN controller
+    deployable through exactly the same path as a MAPPO one.
+
+    The submodule list is named `actors` for checkpoint compatibility: models
+    trained before this class was factored out store their weights under
+    "actors.<i>.", and load_actor() distinguishes the two actor layouts by
+    that prefix.
+    """
+
+    def __init__(self, obs_dim, n_agents, out_dim=2, hidden_sizes=(128, 128)):
+        super().__init__()
+        self.n_agents = n_agents
+        self.out_dim = out_dim
+        self.actors = nn.ModuleList(
+            [_mlp(obs_dim, hidden_sizes, out_dim) for _ in range(n_agents)])
+
+    def forward(self, obs, agent_onehot=None):
+        if agent_onehot is None:
+            raise ValueError(f"{type(self).__name__} needs agent_onehot to route "
+                             f"each row to the right per-intersection network")
+        idx = agent_onehot.argmax(dim=-1)
+        out = torch.empty(obs.shape[0], self.out_dim,
+                          device=obs.device, dtype=obs.dtype)
+        for a in range(self.n_agents):
+            mask = idx == a
+            if mask.any():
+                out[mask] = self.actors[a](obs[mask])
+        return out
+
+    def save_per_agent(self, out_dir, agent_names):
+        """Write one deployable file per intersection: actor_<tls_id>.pt.
+
+        Each file holds only that intersection's weights, so a controller in
+        the field loads its own model and nothing else. The filename says
+        "actor" for both families because the deployed object is the same
+        thing either way: observation -> argmax -> action."""
+        os.makedirs(out_dir, exist_ok=True)
+        paths = []
+        for i, name in enumerate(agent_names):
+            p = os.path.join(out_dir, f"actor_{name}.pt")
+            torch.save(self.actors[i].state_dict(), p)
+            paths.append(p)
+        return paths
+
+
+class IndependentActors(PerAgentMLPs, _PolicyBase):
     """One fully separate network per intersection - no shared weights at all.
 
     Each intersection gets its own brain, free to specialize to that junction's
@@ -81,37 +132,8 @@ class IndependentActors(_PolicyBase):
     """
 
     def __init__(self, obs_dim, n_agents, act_dim=2, hidden_sizes=(128, 128)):
-        super().__init__()
-        self.n_agents = n_agents
+        super().__init__(obs_dim, n_agents, out_dim=act_dim, hidden_sizes=hidden_sizes)
         self.act_dim = act_dim
-        self.actors = nn.ModuleList(
-            [_mlp(obs_dim, hidden_sizes, act_dim) for _ in range(n_agents)])
-
-    def forward(self, obs, agent_onehot=None):
-        if agent_onehot is None:
-            raise ValueError("IndependentActors needs agent_onehot to route each "
-                             "row to the right per-intersection network")
-        idx = agent_onehot.argmax(dim=-1)
-        logits = torch.empty(obs.shape[0], self.act_dim,
-                             device=obs.device, dtype=obs.dtype)
-        for a in range(self.n_agents):
-            mask = idx == a
-            if mask.any():
-                logits[mask] = self.actors[a](obs[mask])
-        return logits
-
-    def save_per_agent(self, out_dir, agent_names):
-        """Write one deployable file per intersection: actor_<tls_id>.pt.
-
-        Each file holds only that intersection's weights, so a controller in
-        the field loads its own model and nothing else."""
-        os.makedirs(out_dir, exist_ok=True)
-        paths = []
-        for i, name in enumerate(agent_names):
-            p = os.path.join(out_dir, f"actor_{name}.pt")
-            torch.save(self.actors[i].state_dict(), p)
-            paths.append(p)
-        return paths
 
 
 def make_actor(actor_mode, obs_dim, n_agents, act_dim=2, hidden_sizes=(128, 128)):
