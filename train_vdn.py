@@ -163,7 +163,15 @@ def main():
     log_dir = os.path.join("logs_vdn", run_name)
     os.makedirs(models_dir, exist_ok=True)
     os.makedirs(log_dir, exist_ok=True)
+    # A resumed run must not clobber the previous run's log: together they are
+    # the learning curve, and the first segment is unrecoverable once
+    # overwritten. Each segment gets its own numbered file instead.
     log_path = os.path.join(log_dir, "train_log.csv")
+    if args.resume and os.path.exists(log_path):
+        n = 2
+        while os.path.exists(os.path.join(log_dir, f"train_log_{n}.csv")):
+            n += 1
+        log_path = os.path.join(log_dir, f"train_log_{n}.csv")
 
     print(f"\n>> Training {run_name} (value decomposition, CTDE)")
     print(f">> Team reward, monotone mixer, decentralized greedy execution")
@@ -199,6 +207,7 @@ def main():
 
     best_q_path = os.path.join(models_dir, "best_actor.pt")     # named to match the MAPPO loaders
     best_mixer_path = os.path.join(models_dir, "best_mixer.pt")
+    best_score_path = os.path.join(models_dir, "best_eval.txt")
     final_q_path = os.path.join(models_dir, "qnet_final.pt")
     final_mixer_path = os.path.join(models_dir, "mixer_final.pt")
 
@@ -224,6 +233,16 @@ def main():
     vec_steps = 0
     next_eval = args.eval_every
     best_eval = -float("inf")
+    # Carry the previous run's best score across a --resume. Without this,
+    # best_eval restarts at -inf, so the FIRST eval of the resumed run
+    # overwrites best_actor.pt no matter how much worse it is - silently
+    # downgrading the checkpoint that every evaluation script reads. The
+    # resumed weights come from qnet_final.pt, which is by definition not the
+    # best one, so that first eval is usually worse.
+    if args.resume and os.path.exists(best_score_path):
+        with open(best_score_path) as f:
+            best_eval = float(f.read().strip())
+        print(f">> Carrying forward previous best eval: {best_eval:.1f}")
     no_improve = 0
     losses = []
     running_ep_return = np.zeros(args.num_envs, dtype=np.float32)
@@ -353,6 +372,8 @@ def main():
                     no_improve = 0
                     torch.save(qnet.state_dict(), best_q_path)
                     torch.save(mixer.state_dict(), best_mixer_path)
+                    with open(best_score_path, "w") as f:
+                        f.write(f"{best_eval:.6f}\n")
                     # per_agent/ mirrors the BEST checkpoint, because that is
                     # the one every evaluation script reads and therefore the
                     # one that would actually be deployed.

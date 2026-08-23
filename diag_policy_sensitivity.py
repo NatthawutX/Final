@@ -99,11 +99,17 @@ def main():
     for run_name in [r.strip() for r in args.mappo.split(",") if r.strip()]:
         import os
         from mappo_model import agent_onehot_matrix, load_actor
+        # Searches both families: a VDN/QMIX checkpoint has the identical
+        # network layout and is read the same way (argmax over the outputs),
+        # so the collapse test applies to it unchanged.
         path = None
-        for c in ("best_actor.pt", "mappo_actor_final.pt"):
-            p = os.path.join(f"models_mappo/{run_name}", c)
-            if os.path.exists(p):
-                path = p
+        for d in (f"models_mappo/{run_name}", f"models_vdn/{run_name}"):
+            for c in ("best_actor.pt", "mappo_actor_final.pt", "qnet_final.pt"):
+                p = os.path.join(d, c)
+                if os.path.exists(p):
+                    path = p
+                    break
+            if path:
                 break
         if not path:
             print(f"\n=== {run_name} === (no model found)")

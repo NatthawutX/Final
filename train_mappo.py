@@ -187,7 +187,15 @@ def main():
     log_dir = os.path.join("logs_mappo", algo_dir)
     os.makedirs(models_dir, exist_ok=True)
     os.makedirs(log_dir, exist_ok=True)
+    # A resumed run must not clobber the previous run's log: together they are
+    # the learning curve, and the first segment is unrecoverable once
+    # overwritten. Each segment gets its own numbered file instead.
     log_path = os.path.join(log_dir, "train_log.csv")
+    if args.resume and os.path.exists(log_path):
+        n = 2
+        while os.path.exists(os.path.join(log_dir, f"train_log_{n}.csv")):
+            n += 1
+        log_path = os.path.join(log_dir, f"train_log_{n}.csv")
 
     print(f"\n>> Starting Training: MAPPO (CTDE - centralized critic, decentralized actor)")
     print(f"Reward mode: {args.reward_mode}" + (f" (alpha={args.reward_alpha})" if args.reward_mode == "mixed" else ""))
@@ -216,6 +224,7 @@ def main():
     final_critic_path = os.path.join(models_dir, "mappo_critic_final.pt")
     best_actor_path = os.path.join(models_dir, "best_actor.pt")
     best_critic_path = os.path.join(models_dir, "best_critic.pt")
+    best_score_path = os.path.join(models_dir, "best_eval.txt")
 
     if args.resume and os.path.exists(final_actor_path):
         print(f">> Resuming from {final_actor_path}")
@@ -235,6 +244,15 @@ def main():
 
     updates_per_run = max(1, args.timesteps // (args.rollout_steps * args.num_envs))
     best_eval_score = -float("inf")
+    # Carry the previous run's best across a --resume. Without this, the first
+    # eval of a resumed run overwrites best_actor.pt however much worse it is,
+    # silently downgrading the checkpoint every evaluation script reads - and
+    # the resumed weights come from the FINAL checkpoint, which by definition
+    # is not the best one.
+    if args.resume and os.path.exists(best_score_path):
+        with open(best_score_path) as f:
+            best_eval_score = float(f.read().strip())
+        print(f">> Carrying forward previous best eval: {best_eval_score:.1f}")
     no_improve = 0
     global_step = 0
     log_rows = []
@@ -429,6 +447,8 @@ def main():
                     no_improve = 0
                     torch.save(actor.state_dict(), best_actor_path)
                     torch.save(critic.state_dict(), best_critic_path)
+                    with open(best_score_path, "w") as f:
+                        f.write(f"{best_eval_score:.6f}\n")
                     print(f"  >> New best model saved to {best_actor_path}")
                     # Keep per_agent/ mirroring best_actor.pt, since that is the
                     # checkpoint every evaluation script uses and therefore the
