@@ -25,6 +25,13 @@ import numpy as np
 from traffic_metrics import METRIC_SPEC
 from stats_tests import significance_table, print_significance_table
 
+# The RL objective belongs in the tables too - it is the number every training
+# run was selected on, so it has to face the same test as the traffic metrics
+# rather than being quoted without one. It is not in traffic_metrics.METRIC_SPEC
+# because that list defines what evaluate_metrics.py prints, and reward is not
+# a traffic-engineering measure.
+ANALYSIS_SPEC = list(METRIC_SPEC) + [("reward", "RL reward", False)]
+
 # metric -> (display scale, unit label). The CSV stores raw simulator units;
 # these are only applied for reporting, so the numbers in the table, the CI and
 # the figure axis all agree.
@@ -84,7 +91,7 @@ def summary_table(data, methods, reference):
     print("\n" + "=" * 100)
     print("SUMMARY  (mean +/- std across all scenario x seed episodes)")
     print("=" * 100)
-    for metric, label, lower_is_better in METRIC_SPEC:
+    for metric, label, lower_is_better in ANALYSIS_SPEC:
         if metric not in data:
             continue
         scale, unit = DISPLAY.get(metric, (1.0, ""))
@@ -107,7 +114,7 @@ def run_tests(data, reference, alpha, seed):
     print(f"SIGNIFICANCE  (paired permutation test vs {reference}, Holm-Bonferroni across methods)")
     print("=" * 100)
     verdicts = {}
-    for metric, label, lower_is_better in METRIC_SPEC:
+    for metric, label, lower_is_better in ANALYSIS_SPEC:
         if metric not in data:
             continue
         scale, unit = DISPLAY.get(metric, (1.0, ""))
@@ -129,7 +136,7 @@ def win_counts(data, reference, verdicts):
     best_at = defaultdict(int)
     sig_at = defaultdict(int)
     n_metrics = 0
-    for metric, label, lower_is_better in METRIC_SPEC:
+    for metric, label, lower_is_better in ANALYSIS_SPEC:
         if metric not in data:
             continue
         scale, _ = DISPLAY.get(metric, (1.0, ""))

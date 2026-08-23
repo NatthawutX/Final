@@ -1,0 +1,224 @@
+>> results_metrics.csv: 9 methods, 12 metrics
+
+====================================================================================================
+SUMMARY  (mean +/- std across all scenario x seed episodes)
+====================================================================================================
+
+corridor travel time (s)  [s, lower is better, n=24 episodes]
+   MAPPO_independent       495.31 +/- 146.32    <-- best
+   QMIX                    550.23 +/- 172.86  
+   VDN                     591.46 +/- 244.98  
+   MAPPO_mixed             627.97 +/- 146.33  
+   MAPPO_team              755.39 +/- 171.55  
+   IA2C                    767.09 +/- 250.22  
+   MAPPO_shared            767.84 +/- 243.39  
+   Always-switch           770.02 +/- 248.29  
+   Fixed-time              905.13 +/- 185.99    (reference)
+
+corridor stops/veh  [stops/veh, lower is better, n=24 episodes]
+   QMIX                      7.75 +/- 3.51      <-- best
+   MAPPO_independent         7.79 +/- 4.14    
+   VDN                      10.54 +/- 7.21    
+   MAPPO_mixed              11.28 +/- 5.40    
+   MAPPO_team               11.44 +/- 3.15    
+   Fixed-time               11.54 +/- 2.39      (reference)
+   IA2C                     14.00 +/- 4.57    
+   MAPPO_shared             16.34 +/- 7.51    
+   Always-switch            16.63 +/- 7.94    
+
+network stops/veh  [stops/veh, lower is better, n=24 episodes]
+   Fixed-time                5.69 +/- 0.85      <-- best
+   IA2C                      5.93 +/- 1.18    
+   VDN                       6.90 +/- 2.30    
+   MAPPO_mixed               6.94 +/- 2.17    
+   MAPPO_independent         7.14 +/- 2.07    
+   QMIX                      7.98 +/- 1.60    
+   MAPPO_team                8.12 +/- 1.33    
+   MAPPO_shared              8.53 +/- 1.58    
+   Always-switch             9.60 +/- 2.33    
+
+total delay (veh-h)  [veh-h, lower is better, n=24 episodes]
+   MAPPO_independent       320.13 +/- 85.60     <-- best
+   MAPPO_mixed             340.39 +/- 86.05   
+   VDN                     341.24 +/- 98.94   
+   QMIX                    357.69 +/- 82.99   
+   MAPPO_shared            387.51 +/- 84.01   
+   Always-switch           400.22 +/- 88.43   
+   MAPPO_team              407.51 +/- 80.93   
+   IA2C                    408.13 +/- 86.08   
+   Fixed-time              455.48 +/- 77.85     (reference)
+
+spillback rate (%)  [%, lower is better, n=24 episodes]
+   Always-switch             4.38 +/- 0.20      <-- best
+   MAPPO_shared              4.38 +/- 0.17    
+   QMIX                      4.57 +/- 0.77    
+   MAPPO_independent         4.61 +/- 0.53    
+   MAPPO_mixed               4.90 +/- 0.27    
+   MAPPO_team                5.07 +/- 0.86    
+   VDN                       5.37 +/- 0.64    
+   IA2C                      8.41 +/- 0.90    
+   Fixed-time                9.44 +/- 1.52      (reference)
+
+throughput (veh)  [veh, higher is better, n=24 episodes]
+   MAPPO_mixed            3302.67 +/- 49.77     <-- best
+   MAPPO_independent      3277.58 +/- 75.99   
+   MAPPO_shared           3255.46 +/- 56.52   
+   VDN                    3213.42 +/- 78.27   
+   MAPPO_team             3206.75 +/- 84.31   
+   QMIX                   3203.50 +/- 79.31   
+   IA2C                   3198.67 +/- 122.20  
+   Fixed-time             3155.38 +/- 119.59    (reference)
+   Always-switch          3142.29 +/- 114.04  
+
+stuck at end (veh)  [veh, lower is better, n=24 episodes]
+   MAPPO_independent       524.17 +/- 106.56    <-- best
+   MAPPO_mixed             546.67 +/- 85.60   
+   VDN                     568.12 +/- 158.95  
+   QMIX                    575.96 +/- 119.71  
+   MAPPO_shared            640.04 +/- 109.65  
+   Always-switch           656.04 +/- 110.22  
+   MAPPO_team              665.92 +/- 118.01  
+   IA2C                    685.54 +/- 110.42  
+   Fixed-time              719.17 +/- 101.16    (reference)
+
+RL reward  [reward, higher is better, n=24 episodes]
+   MAPPO_independent      -778.31 +/- 178.04    <-- best
+   VDN                    -841.41 +/- 200.13  
+   MAPPO_mixed            -844.86 +/- 153.70  
+   QMIX                   -867.76 +/- 178.67  
+   MAPPO_shared           -882.54 +/- 139.72  
+   Always-switch          -903.45 +/- 162.33  
+   MAPPO_team            -1048.68 +/- 156.76  
+   IA2C                  -1266.65 +/- 224.05  
+   Fixed-time            -1593.02 +/- 220.42    (reference)
+
+====================================================================================================
+SIGNIFICANCE  (paired permutation test vs Fixed-time, Holm-Bonferroni across methods)
+====================================================================================================
+
+### corridor travel time (s) - every method vs Fixed-time  (paired permutation test, Holm-corrected, alpha=0.05)
+Method                  mean    vs ref                95% CI        p   p(Holm)     dz  verdict
+-----------------------------------------------------------------------------------------------
+MAPPO_independent      495.3    -409.8      [-427.2, -393.2]    <1e-4     <1e-4  -9.42  BETTER
+QMIX                   550.2    -354.9      [-374.2, -332.2]    <1e-4     <1e-4  -6.62  BETTER
+VDN                    591.5    -313.7      [-339.2, -286.7]    <1e-4     <1e-4  -4.67  BETTER
+MAPPO_mixed            628.0    -277.2      [-298.7, -256.9]    <1e-4     <1e-4  -5.18  BETTER
+MAPPO_team             755.4    -149.7      [-172.9, -120.8]    <1e-4     <1e-4  -2.24  BETTER
+IA2C                   767.1    -138.0      [-167.5, -108.8]    <1e-4     <1e-4  -1.84  BETTER
+MAPPO_shared           767.8    -137.3      [-166.1, -109.5]    <1e-4     <1e-4  -1.90  BETTER
+Always-switch          770.0    -135.1      [-164.4, -106.5]    <1e-4     <1e-4  -1.82  BETTER
+Fixed-time             905.1         -           (reference)
+   units: s
+
+### corridor stops/veh - every method vs Fixed-time  (paired permutation test, Holm-corrected, alpha=0.05)
+Method                  mean    vs ref                95% CI        p   p(Holm)     dz  verdict
+-----------------------------------------------------------------------------------------------
+QMIX                     7.7      -3.8          [-4.4, -3.2]    <1e-4     <1e-4  -2.46  BETTER
+MAPPO_independent        7.8      -3.7          [-4.4, -3.0]    <1e-4     <1e-4  -2.02  BETTER
+VDN                     10.5      -1.0           [-2.9, 1.0]   0.3257    0.9770  -0.20  n.s.
+MAPPO_mixed             11.3      -0.3           [-1.4, 1.0]   0.6821    1.0000  -0.08  n.s.
+MAPPO_team              11.4      -0.1           [-0.6, 0.5]   0.7573    1.0000  -0.07  n.s.
+IA2C                    14.0      +2.5            [1.5, 3.4]    <1e-4    0.0002   1.03  worse
+MAPPO_shared            16.3      +4.8            [2.8, 6.9]    <1e-4    0.0002   0.91  worse
+Always-switch           16.6      +5.1            [2.9, 7.4]    <1e-4    0.0002   0.89  worse
+Fixed-time              11.5         -           (reference)
+   units: stops/veh
+
+### network stops/veh - every method vs Fixed-time  (paired permutation test, Holm-corrected, alpha=0.05)
+Method                  mean    vs ref                95% CI        p   p(Holm)     dz  verdict
+-----------------------------------------------------------------------------------------------
+IA2C                     5.9      +0.2            [0.1, 0.4]   0.0202    0.0202   0.52  worse
+VDN                      6.9      +1.2            [0.6, 1.8]    <1e-4    0.0001   0.80  worse
+MAPPO_mixed              6.9      +1.2            [0.7, 1.8]   0.0002    0.0003   0.90  worse
+MAPPO_independent        7.1      +1.4            [0.9, 2.0]    <1e-4    0.0001   1.11  worse
+QMIX                     8.0      +2.3            [1.9, 2.6]    <1e-4     <1e-4   2.65  worse
+MAPPO_team               8.1      +2.4            [2.2, 2.6]    <1e-4     <1e-4   4.53  worse
+MAPPO_shared             8.5      +2.8            [2.5, 3.2]    <1e-4     <1e-4   3.55  worse
+Always-switch            9.6      +3.9            [3.3, 4.5]    <1e-4     <1e-4   2.57  worse
+Fixed-time               5.7         -           (reference)
+   units: stops/veh
+
+### total delay (veh-h) - every method vs Fixed-time  (paired permutation test, Holm-corrected, alpha=0.05)
+Method                  mean    vs ref                95% CI        p   p(Holm)     dz  verdict
+-----------------------------------------------------------------------------------------------
+MAPPO_independent      320.1    -135.3      [-142.9, -127.4]    <1e-4     <1e-4  -6.82  BETTER
+MAPPO_mixed            340.4    -115.1      [-123.7, -106.4]    <1e-4     <1e-4  -5.19  BETTER
+VDN                    341.2    -114.2      [-122.6, -105.0]    <1e-4     <1e-4  -5.06  BETTER
+QMIX                   357.7     -97.8       [-105.2, -90.1]    <1e-4     <1e-4  -5.06  BETTER
+MAPPO_shared           387.5     -68.0        [-73.6, -62.6]    <1e-4     <1e-4  -4.82  BETTER
+Always-switch          400.2     -55.3        [-59.9, -50.5]    <1e-4     <1e-4  -4.56  BETTER
+MAPPO_team             407.5     -48.0        [-54.1, -41.3]    <1e-4     <1e-4  -2.94  BETTER
+IA2C                   408.1     -47.3        [-52.4, -42.5]    <1e-4     <1e-4  -3.74  BETTER
+Fixed-time             455.5         -           (reference)
+   units: veh-h
+
+### spillback rate (%) - every method vs Fixed-time  (paired permutation test, Holm-corrected, alpha=0.05)
+Method                  mean    vs ref                95% CI        p   p(Holm)     dz  verdict
+-----------------------------------------------------------------------------------------------
+Always-switch            4.4      -5.1          [-5.6, -4.5]    <1e-4     <1e-4  -3.67  BETTER
+MAPPO_shared             4.4      -5.1          [-5.6, -4.5]    <1e-4     <1e-4  -3.55  BETTER
+QMIX                     4.6      -4.9          [-5.2, -4.6]    <1e-4     <1e-4  -6.07  BETTER
+MAPPO_independent        4.6      -4.8          [-5.2, -4.4]    <1e-4     <1e-4  -4.60  BETTER
+MAPPO_mixed              4.9      -4.5          [-5.1, -4.0]    <1e-4     <1e-4  -3.33  BETTER
+MAPPO_team               5.1      -4.4          [-4.7, -4.1]    <1e-4     <1e-4  -5.40  BETTER
+VDN                      5.4      -4.1          [-4.4, -3.7]    <1e-4     <1e-4  -4.48  BETTER
+IA2C                     8.4      -1.0          [-1.3, -0.8]    <1e-4     <1e-4  -1.48  BETTER
+Fixed-time               9.4         -           (reference)
+   units: %
+
+### throughput (veh) - every method vs Fixed-time  (paired permutation test, Holm-corrected, alpha=0.05)
+Method                  mean    vs ref                95% CI        p   p(Holm)     dz  verdict
+-----------------------------------------------------------------------------------------------
+MAPPO_mixed           3302.7    +147.3        [117.0, 180.0]    <1e-4     <1e-4   1.83  BETTER
+MAPPO_independent     3277.6    +122.2         [93.3, 150.3]    <1e-4     <1e-4   1.68  BETTER
+MAPPO_shared          3255.5    +100.1         [51.1, 150.7]   0.0009    0.0028   0.79  BETTER
+VDN                   3213.4     +58.0          [39.6, 77.8]    <1e-4     <1e-4   1.19  BETTER
+MAPPO_team            3206.8     +51.4          [32.4, 70.0]    <1e-4    0.0002   1.08  BETTER
+QMIX                  3203.5     +48.1          [22.3, 73.0]   0.0014    0.0028   0.75  BETTER
+IA2C                  3198.7     +43.3          [29.4, 57.8]    <1e-4     <1e-4   1.19  BETTER
+Always-switch         3142.3     -13.1         [-21.3, -4.5]   0.0070    0.0070  -0.61  worse
+Fixed-time            3155.4         -           (reference)
+   units: veh
+
+### stuck at end (veh) - every method vs Fixed-time  (paired permutation test, Holm-corrected, alpha=0.05)
+Method                  mean    vs ref                95% CI        p   p(Holm)     dz  verdict
+-----------------------------------------------------------------------------------------------
+MAPPO_independent      524.2    -195.0      [-211.5, -177.9]    <1e-4     <1e-4  -4.54  BETTER
+MAPPO_mixed            546.7    -172.5      [-193.0, -150.7]    <1e-4     <1e-4  -3.20  BETTER
+VDN                    568.1    -151.0      [-178.3, -124.0]    <1e-4     <1e-4  -2.17  BETTER
+QMIX                   576.0    -143.2      [-162.6, -123.1]    <1e-4     <1e-4  -2.83  BETTER
+MAPPO_shared           640.0     -79.1        [-88.0, -70.4]    <1e-4     <1e-4  -3.51  BETTER
+Always-switch          656.0     -63.1        [-69.7, -56.7]    <1e-4     <1e-4  -3.78  BETTER
+MAPPO_team             665.9     -53.2        [-70.8, -35.1]    <1e-4     <1e-4  -1.17  BETTER
+IA2C                   685.5     -33.6        [-40.7, -26.4]    <1e-4     <1e-4  -1.83  BETTER
+Fixed-time             719.2         -           (reference)
+   units: veh
+
+### RL reward - every method vs Fixed-time  (paired permutation test, Holm-corrected, alpha=0.05)
+Method                  mean    vs ref                95% CI        p   p(Holm)     dz  verdict
+-----------------------------------------------------------------------------------------------
+MAPPO_independent     -778.3    +814.7        [792.1, 837.7]    <1e-4     <1e-4  13.95  BETTER
+VDN                   -841.4    +751.6        [739.9, 763.7]    <1e-4     <1e-4  24.92  BETTER
+MAPPO_mixed           -844.9    +748.2        [717.1, 780.9]    <1e-4     <1e-4   9.13  BETTER
+QMIX                  -867.8    +725.3        [701.9, 748.7]    <1e-4     <1e-4  12.20  BETTER
+MAPPO_shared          -882.5    +710.5        [677.9, 744.5]    <1e-4     <1e-4   8.33  BETTER
+Always-switch         -903.4    +689.6        [665.5, 715.0]    <1e-4     <1e-4  10.87  BETTER
+MAPPO_team           -1048.7    +544.3        [513.8, 575.7]    <1e-4     <1e-4   6.88  BETTER
+IA2C                 -1266.7    +326.4        [313.3, 339.8]    <1e-4     <1e-4   9.64  BETTER
+Fixed-time           -1593.0         -           (reference)
+   units: reward
+
+====================================================================================================
+SCORECARD over 8 metrics
+====================================================================================================
+Method                   best mean     sig. better than Fixed-time
+------------------------------------------------------------------
+MAPPO_independent                4                               7
+QMIX                             1                               7
+MAPPO_mixed                      1                               6
+Always-switch                    1                               5
+Fixed-time                       1                               0 (reference)
+IA2C                             0                               6
+MAPPO_shared                     0                               6
+MAPPO_team                       0                               6
+VDN                              0                               6
