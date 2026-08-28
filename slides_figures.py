@@ -191,6 +191,74 @@ def fig_robustness():
     print(">> fig_robustness.png")
 
 
+# Status palette (dataviz reference instance, fixed - never themed). Used here
+# because these bars encode STATE, not identity: done / in progress / not
+# started. Each bar carries its own text label as well, so the state is never
+# communicated by colour alone.
+ST_DONE = "#0ca30c"
+ST_DOING = "#fab219"
+ST_TODO = "#898781"
+
+# Work packages: (name, percent complete, planned finish).
+# Percentages are judged against what each package still needs, not against
+# effort already spent - a package is only 100% when nothing is left in it.
+PACKAGES = [
+    ("สภาพแวดล้อมจำลอง + ข้อมูลจราจรจริง", 100, "เสร็จแล้ว"),
+    ("พัฒนาและเทรนโมเดล MARL 3 ตระกูล", 100, "เสร็จแล้ว"),
+    ("การประเมินผลและทดสอบทางสถิติ", 100, "เสร็จแล้ว"),
+    ("ระบบนำไปใช้จริงแบบกระจายศูนย์", 90, "ต้นเดือนหน้า"),
+    ("การทดลองความทนทานเต็มชุด", 30, "กลางเดือนหน้า"),
+    ("ปรับจูนโมเดลที่ดีที่สุด", 25, "กลางเดือนหน้า"),
+    ("เรียบเรียงปริญญานิพนธ์", 15, "ปลายเดือนถัดไป"),
+]
+
+
+def fig_progress():
+    """Progress against plan, one bar per work package.
+
+    A percent-complete bar rather than a calendar Gantt on purpose: the real
+    schedule has a five-month gap between the first phase and the rest, which a
+    linear time axis renders as one enormous empty stripe and nothing else.
+    What the reviewer needs to read here is how much of each package is left.
+    """
+    names = [p[0] for p in PACKAGES]
+    pcts = [p[1] for p in PACKAGES]
+    cols = [ST_DONE if p == 100 else (ST_DOING if p > 0 else ST_TODO) for p in pcts]
+
+    fig, ax = plt.subplots(figsize=(12.4, 4.2))
+    y = range(len(names))
+    # the remaining part of each package, so "what is left" is visible as area
+    ax.barh(y, [100] * len(names), color="#f0efec", height=0.62)
+    ax.barh(y, pcts, color=cols, height=0.62)
+    ax.set_yticks(list(y))
+    ax.set_yticklabels(names, fontsize=13)
+    ax.invert_yaxis()
+    for i, (p, target) in enumerate([(p[1], p[2]) for p in PACKAGES]):
+        ax.text(101.5, i, f"{p}%", va="center", fontsize=13, fontweight="bold",
+                color=INK)
+        ax.text(112, i, target, va="center", fontsize=12, color=INK2)
+    ax.set_xlim(0, 145)
+    ax.set_title("ความก้าวหน้าของแต่ละงาน  (%)", fontsize=15, fontweight="bold",
+                 color=INK, pad=14, loc="left")
+    ax.text(112, -0.95, "กำหนดแล้วเสร็จ", fontsize=12, color=AXIS)
+    style_axes(ax)
+
+    # Only legend the states that actually appear. An entry for "not started"
+    # with no bar behind it sends the reader hunting for a grey bar that is
+    # not there - and "nothing is at zero" is a claim the status slide makes
+    # in words, where it can be qualified.
+    present = [(c, lb) for c, lb in ((ST_DONE, "เสร็จแล้ว"),
+                                     (ST_DOING, "กำลังดำเนินการ"),
+                                     (ST_TODO, "ยังไม่เริ่ม")) if c in cols]
+    fig.legend([plt.Rectangle((0, 0), 1, 1, color=c) for c, _ in present],
+               [lb for _, lb in present],
+               loc="lower center", ncol=len(present), frameon=False, fontsize=12,
+               bbox_to_anchor=(0.42, -0.04))
+    fig.tight_layout()
+    fig.savefig("fig_progress.png", dpi=220, bbox_inches="tight", facecolor=SURFACE)
+    print(">> fig_progress.png")
+
+
 if __name__ == "__main__":
     if THAI not in {f.name for f in font_manager.fontManager.ttflist}:
         raise SystemExit(f"font {THAI!r} not found - Thai text would render as boxes")
@@ -198,3 +266,4 @@ if __name__ == "__main__":
     fig_results(data)
     fig_onebrain(data)
     fig_robustness()
+    fig_progress()
