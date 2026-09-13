@@ -22,7 +22,8 @@ import torch
 from sumo_env import env_creator
 from compare_algorithms import (BASE_SEEDS, make_mappo_predict_fn,
                                 make_sb3_predict_fn, make_fixed_time_predict_fn,
-                                make_always_switch_predict_fn)
+                                make_always_switch_predict_fn,
+                                make_maxpressure_predict_fn, make_sotl_predict_fn)
 from traffic_metrics import (SpillbackMonitor, parse_tripinfo, summarize_tripinfo,
                              METRIC_SPEC, format_metric)
 
@@ -135,6 +136,9 @@ def build_method_registry(device):
     # control condition: the degenerate 15s cycle that a collapsed policy
     # reduces to (see make_always_switch_predict_fn)
     registry["Always-switch"] = make_always_switch_predict_fn
+    # reference controllers from the literature, in LibSignal's formulation
+    registry["MaxPressure"] = make_maxpressure_predict_fn
+    registry["SOTL"] = make_sotl_predict_fn
 
     for algo, label in [("PPO", "IPPO"), ("A2C", "IA2C"),
                         ("DQN", "IDQN"), ("QRDQN", "IQRDQN")]:

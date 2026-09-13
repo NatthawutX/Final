@@ -119,6 +119,9 @@ class SumoMultiAgentEnv(ParallelEnv):
         self.tls_phases = {}
         self.tls_lanes = {}           # Incoming lanes (for observation + reward)
         self.tls_outgoing_lanes = {}  # Outgoing lanes (for pressure-based reward)
+        # green phase index -> [(incoming lane, outgoing lane), ...], for the
+        # non-RL reference controllers. See where it is filled below.
+        self.tls_phase_links = {}
 
         # 2. Parse phases and lanes for each target traffic light
         for tls_id in self.agents:
@@ -163,6 +166,35 @@ class SumoMultiAgentEnv(ParallelEnv):
             # irreproducible across processes.
             self.tls_lanes[tls_id] = sorted(incoming_lanes)
             self.tls_outgoing_lanes[tls_id] = sorted(outgoing_lanes)
+
+            # Which (incoming, outgoing) movements each GREEN phase actually
+            # serves. Not used by the env itself - it exists so the non-RL
+            # reference controllers (max-pressure, SOTL in compare_algorithms)
+            # can be written against the same phase definitions the env drives,
+            # instead of re-deriving them and drifting out of sync.
+            #
+            # Two traps here, both hit during development:
+            #  * getControlledLinks() DROPS trailing unconnected signal indices,
+            #    so it can be SHORTER than phase.state (8 vs 9 on 257178148).
+            #  * it also contains empty tuples for unconnected indices in the
+            #    middle of the list (indices 2 and 5 on that same junction).
+            # Indexing state[i] -> controlled_links[i] without guarding both
+            # reads the wrong movement silently, which is exactly the class of
+            # bug the lane-order sort above exists to prevent.
+            phase_links = {}
+            n_idx = len(controlled_links)
+            for green_idx in green_phases:
+                state = phases[green_idx].state
+                movements = []
+                for i in range(min(len(state), n_idx)):
+                    if state[i] in "Gg" and controlled_links[i]:
+                        movements.append((controlled_links[i][0][0],
+                                          controlled_links[i][0][1]))
+                assert movements, (
+                    f"{tls_id} green phase {green_idx} ('{state}') mapped to no "
+                    f"movement; phase/link indexing is wrong")
+                phase_links[green_idx] = movements
+            self.tls_phase_links[tls_id] = phase_links
 
         # 3. Build neighbor adjacency map using network topology
         #    Two TLS are neighbors if connected via a direct edge

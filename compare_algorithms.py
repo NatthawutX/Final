@@ -124,6 +124,128 @@ def make_always_switch_predict_fn(eval_env):
     return lambda obs_dict: {a: 1 for a in agents}
 
 
+# ---------------------------------------------------------------------------
+# Reference controllers from the traffic-signal-control literature.
+#
+# Both are the formulations implemented in LibSignal (Mei et al., Machine
+# Learning, 2023), the cross-simulator benchmark library, rather than each
+# method's original paper - because those are the versions every recent RL
+# paper compares against, so this table is comparable to the literature.
+#
+# Both read the simulator directly instead of the 13-float observation, the
+# same way the two no-RL rows above ignore it. The observation was designed
+# for the policies; holding a reference controller to it would handicap it
+# with a limitation that is ours, not the method's.
+#
+# Neither is tuned. Parameters are LibSignal's defaults (t_min=10). Tuning a
+# baseline on the reporting seeds is exactly the "did you tune theirs as hard
+# as yours?" objection that makes a comparison worthless - and BASE_SEEDS is
+# the test set, so any tuning would have to happen on EVAL_SEEDS instead.
+# ---------------------------------------------------------------------------
+
+def _lane_counts(conn, lanes, halting=False):
+    """One traci call per UNIQUE lane, not one per movement.
+
+    The pressure of a phase sums over movements, and several movements share an
+    approach lane, so the naive version queries the same lane up to four times
+    per decision.
+    """
+    get = (conn.lane.getLastStepHaltingNumber if halting
+           else conn.lane.getLastStepVehicleNumber)
+    return {ln: get(ln) for ln in lanes}
+
+
+def make_maxpressure_predict_fn(eval_env, t_min=10):
+    """Max-pressure control, cyclic-phase variant.
+
+    pressure(phase) = sum over the movements that phase serves of
+                      (vehicles on the incoming lane - vehicles on the outgoing
+                      lane)
+
+    This is the count-based formulation from PressLight (Wei et al., KDD 2019)
+    and LibSignal, NOT Varaiya's original (2013). Varaiya weights each movement
+    by its saturation rate and compares against the turn-ratio-weighted AVERAGE
+    of the downstream queues; his stability proof is stated for that version, so
+    nothing here inherits it. The simplified form is used because it is what the
+    RL literature benchmarks against, and because turning ratios were only
+    measured in the field at 2 of these 10 junctions - the rest would have to be
+    invented, and a baseline standing on invented numbers is worth nothing.
+
+    Cyclic because the action space is Discrete(2): a controller here may only
+    extend or advance to the NEXT green, it cannot jump straight to an arbitrary
+    phase. So it extends while the current phase is the arg-max, and otherwise
+    advances - walking round the cycle towards the arg-max phase. See
+    "Max-pressure signal control with cyclical phase structure", Transportation
+    Research Part C (2020), for this variant.
+    """
+    agents = eval_env.possible_agents
+    phase_links = {a: eval_env.tls_phase_links[a] for a in agents}
+    # every lane any pressure term needs, deduplicated across all agents
+    lanes = sorted({ln for a in agents for mv in phase_links[a].values()
+                    for pair in mv for ln in pair})
+
+    def predict(obs_dict):
+        conn = eval_env.conn
+        count = _lane_counts(conn, lanes)
+        actions = {}
+        for a in agents:
+            info = eval_env.tls_phases[a]
+            greens = info['green_indices']
+            if info['time_since_last_change'] < t_min:
+                actions[a] = 0          # minimum green not served yet
+                continue
+            pressures = [sum(count[i] - count[o] for i, o in phase_links[a][g])
+                         for g in greens]
+            best = max(range(len(greens)), key=lambda k: pressures[k])
+            actions[a] = 0 if best == info['current_green_idx'] else 1
+        return actions
+
+    return predict
+
+
+def make_sotl_predict_fn(eval_env, t_min=10, min_green_vehicle=1,
+                         max_red_vehicle=6):
+    """Self-Organizing Traffic Lights, in LibSignal's formulation.
+
+    Hold the current phase unless the minimum green has been served AND either
+      * the green approaches have run dry (<= min_green_vehicle waiting) while
+        the red approaches have backed up (> max_red_vehicle waiting), or
+      * nobody at all is waiting on green while somebody is waiting on red.
+
+    A better fit to this action space than max-pressure: LibSignal's SOTL
+    advances with (current_phase + 1) % n_phases, which is exactly what action 1
+    already does here, so nothing about the method had to be adapted.
+
+    Counts are HALTING vehicles (SUMO's getLastStepHaltingNumber), matching
+    LibSignal's lane_waiting_count.
+    """
+    agents = eval_env.possible_agents
+    phase_links = {a: eval_env.tls_phase_links[a] for a in agents}
+    # incoming approaches only - SOTL counts who is waiting, not where they go
+    in_lanes = {a: sorted(eval_env.tls_lanes[a]) for a in agents}
+    lanes = sorted({ln for a in agents for ln in in_lanes[a]})
+
+    def predict(obs_dict):
+        conn = eval_env.conn
+        wait = _lane_counts(conn, lanes, halting=True)
+        actions = {}
+        for a in agents:
+            info = eval_env.tls_phases[a]
+            if info['time_since_last_change'] < t_min:
+                actions[a] = 0
+                continue
+            cur_green = info['green_indices'][info['current_green_idx']]
+            green_lanes = {i for i, _ in phase_links[a][cur_green]}
+            n_green = sum(wait[ln] for ln in green_lanes if ln in wait)
+            n_red = sum(wait[ln] for ln in in_lanes[a]) - n_green
+            switch = ((n_green <= min_green_vehicle and n_red > max_red_vehicle)
+                      or (n_green == 0 and n_red > 0))
+            actions[a] = 1 if switch else 0
+        return actions
+
+    return predict
+
+
 def eval_mappo(actor_path, env_config, device, n_seeds):
     eval_env = env_creator(env_config)
     predict_fn = make_mappo_predict_fn(actor_path, eval_env, device)
@@ -143,6 +265,15 @@ def eval_sb3(model_path, algo, env_config, n_seeds):
 def eval_fixed_time_baseline(env_config, n_seeds):
     eval_env = env_creator(env_config)
     predict_fn = make_fixed_time_predict_fn(eval_env)
+    results = eval_all_scenarios(eval_env, predict_fn, eval_env.possible_agents, n_seeds)
+    eval_env.close()
+    return results
+
+
+def eval_reference_controller(env_config, n_seeds, factory):
+    """Shared by the two literature controllers - they differ only in factory."""
+    eval_env = env_creator(env_config)
+    predict_fn = factory(eval_env)
     results = eval_all_scenarios(eval_env, predict_fn, eval_env.possible_agents, n_seeds)
     eval_env.close()
     return results
@@ -187,6 +318,12 @@ def main():
         results["Fixed-time (60s)"] = eval_fixed_time_baseline(env_config, n_seeds)
         print(f">> Evaluating always-switch control (no RL, 15s cycle), {n_seeds} seeds/scenario...")
         results["Always-switch (15s)"] = eval_always_switch_baseline(env_config, n_seeds)
+        print(f">> Evaluating Max Pressure (no RL, literature), {n_seeds} seeds/scenario...")
+        results["MaxPressure"] = eval_reference_controller(
+            env_config, n_seeds, make_maxpressure_predict_fn)
+        print(f">> Evaluating SOTL (no RL, literature), {n_seeds} seeds/scenario...")
+        results["SOTL"] = eval_reference_controller(
+            env_config, n_seeds, make_sotl_predict_fn)
 
     if not args.skip_ippo:
         ippo_dir = f"models_sb3/{args.ippo_algo}"
