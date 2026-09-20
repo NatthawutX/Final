@@ -13,53 +13,11 @@ Output:
     routes_evening.rou.xml
 """
 import xml.etree.ElementTree as ET
+import csv
 import os
+import random
 import shutil
 import subprocess
-
-# =====================================================
-# Real-world Turning Count Data (averaged over 2 days)
-# Units: vehicles per hour (veh/hr)
-# =====================================================
-TURNING_COUNTS = {
-    "257288852": {  # 4-way intersection
-        "morning": {
-            "N->E": 275, "N->S": 233, "N->W": 153,
-            "E->N": 278, "E->S": 19,  "E->W": 429,
-            "S->N": 236, "S->E": 43,  "S->W": 247,
-            "W->N": 115, "W->E": 364, "W->S": 145,
-        },
-        "midday": {
-            "N->E": 231, "N->S": 145, "N->W": 85,
-            "E->N": 280, "E->S": 18,  "E->W": 344,
-            "S->N": 122, "S->E": 41,  "S->W": 178,
-            "W->N": 111, "W->E": 336, "W->S": 66,
-        },
-        "evening": {
-            "N->E": 362, "N->S": 308, "N->W": 202,
-            "E->N": 365, "E->S": 25,  "E->W": 563,
-            "S->N": 310, "S->E": 55,  "S->W": 330,
-            "W->N": 153, "W->E": 485, "W->S": 192,
-        }
-    },
-    "269822794": {  # 3-way intersection (no West approach)
-        "morning": {
-            "N->E": 149, "N->S": 173,
-            "E->N": 177, "E->S": 36,
-            "S->N": 227, "S->E": 50,
-        },
-        "midday": {
-            "N->E": 102, "N->S": 127,
-            "E->N": 138, "E->S": 29,
-            "S->N": 194, "S->E": 42,
-        },
-        "evening": {
-            "N->E": 123, "N->S": 310,
-            "E->N": 257, "E->S": 29,
-            "S->N": 323, "S->E": 41,
-        }
-    }
-}
 
 # =====================================================
 # Edge-to-Direction Mapping (analyzed from network)
@@ -92,6 +50,128 @@ EDGE_MAPPING = {
         }
     }
 }
+
+
+# =====================================================
+# Field turning counts, loaded from data/ rather than hard-coded here.
+#
+# They live in a CSV so the survey behind them can be cited: what was counted,
+# when, for how long, and which vehicle classes were included.
+# data/turning_counts.csv is laid out like the field spreadsheet (a row per
+# movement, a column per period) so it can be pasted across without re-keying;
+# data/survey_log.csv carries the provenance.
+# =====================================================
+COUNTS_CSV = os.path.join("data", "turning_counts.csv")
+SURVEY_CSV = os.path.join("data", "survey_log.csv")
+SCENARIOS = ("morning", "midday", "evening")
+
+
+def load_survey_log(path=SURVEY_CSV):
+    """Provenance per (junction, scenario)."""
+    if not os.path.exists(path):
+        raise SystemExit(f"Missing {path}. Counts must not be used without a "
+                         f"record of how they were collected.")
+    log = {}
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            key = (row["junction"].strip(), row["scenario"].strip())
+            if key in log:
+                raise SystemExit(f"{path}: duplicate row for {key}")
+            log[key] = row
+    return log
+
+
+def load_turning_counts(path=COUNTS_CSV, survey_path=SURVEY_CSV):
+    """{junction: {scenario: {movement: veh_per_hour}}} read from the CSV.
+
+    Every check is fatal. A count that silently fails to load is a whole
+    traffic stream missing from the simulation, and this repo has twice had to
+    discard all of its results because a data fault produced plausible numbers
+    rather than an error (permuted lane order, undrivable routes).
+    """
+    if not os.path.exists(path):
+        raise SystemExit(f"Missing {path}")
+    survey = load_survey_log(survey_path)
+
+    counts, seen = {}, set()
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        expected = ["junction", "movement", *SCENARIOS]
+        if reader.fieldnames != expected:
+            raise SystemExit(f"{path}: header is {reader.fieldnames}, expected {expected}")
+
+        for lineno, row in enumerate(reader, start=2):
+            junction = row["junction"].strip()
+            movement = row["movement"].strip()
+            if junction not in EDGE_MAPPING:
+                raise SystemExit(f"{path} line {lineno}: unknown junction {junction!r}")
+            if (junction, movement) in seen:
+                raise SystemExit(f"{path} line {lineno}: duplicate {junction} {movement}")
+            seen.add((junction, movement))
+
+            if "->" not in movement:
+                raise SystemExit(f"{path} line {lineno}: movement {movement!r} is not 'X->Y'")
+            from_dir, to_dir = (d.strip() for d in movement.split("->"))
+            if from_dir not in EDGE_MAPPING[junction]["incoming"]:
+                raise SystemExit(f"{path} line {lineno}: {junction} has no {from_dir!r} approach")
+            if to_dir not in EDGE_MAPPING[junction]["outgoing"]:
+                raise SystemExit(f"{path} line {lineno}: {junction} has no {to_dir!r} exit")
+
+            for scenario in SCENARIOS:
+                raw = row[scenario].strip()
+                if not raw.isdigit():
+                    raise SystemExit(
+                        f"{path} line {lineno}: {scenario} value {raw!r} for {junction} "
+                        f"{movement} is not a whole number. Omit the row entirely if the "
+                        f"movement does not exist.")
+                counts.setdefault(junction, {}).setdefault(scenario, {})[movement] = int(raw)
+
+    # The counts go into the flows as vehsPerHour over a 3600 s episode, so a
+    # survey window that was not an hour has to be converted, never pasted.
+    for junction in counts:
+        for scenario in SCENARIOS:
+            key = (junction, scenario)
+            if key not in survey:
+                raise SystemExit(f"{SURVEY_CSV}: no survey row for {key}")
+            minutes = int(survey[key]["duration_min"])
+            if minutes != 60:
+                raise SystemExit(
+                    f"{SURVEY_CSV}: {key} was counted over {minutes} min, but counts are used "
+                    f"directly as vehsPerHour. Scale by 60/{minutes} first, or teach this "
+                    f"loader to do it.")
+            if not survey[key]["round1_date"].strip():
+                print(f"  !! {SURVEY_CSV}: {key} has no survey date recorded")
+    return counts
+
+
+TURNING_COUNTS = load_turning_counts()
+
+
+# =====================================================
+# Motorcycle exclusion (2026-09-21).
+#
+# The counts were re-collected on the advisor's instruction to record cars
+# only. SUMO's lane-based car-following model discharges vehicles singly from
+# a queue; motorcycles in the field filter between lanes and gather at the
+# stop line, which the model cannot represent, so counting them as whole
+# vehicles overstated congestion roughly threefold.
+#
+# That argument is about the road, not about these two junctions. The
+# synthetic corridor demand and the background trips were never separated by
+# vehicle class either, so they take the same factor. Leaving them at their
+# old level would assert that only the two surveyed junctions carry
+# motorcycles, which contradicts the reason for excluding them.
+#
+# Derived from the two surveys of the same junctions across all three periods:
+# 3,235 cars/h against the 10,371 mixed vehicles/h used previously.
+#
+# Set to 1.0 to leave the non-field demand at its original level.
+# =====================================================
+CAR_SHARE_OF_OLD_COUNT = 3235 / 10371          # 0.3120
+
+# Fixed so the subsample of background vehicles is identical on every run;
+# without it the "same" scenario would differ between training and evaluation.
+BACKGROUND_SAMPLE_SEED = 20260921
 
 
 # =====================================================
@@ -206,7 +286,11 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
     #    dropped under --ignore-route-errors (verified empirically: 0 vehicles
     #    were emitted when this was placed after the background block).
     corridor_demand = CORRIDOR_DEMAND.get(scenario, {})
-    for direction, vph in corridor_demand.items():
+    for direction, nominal_vph in corridor_demand.items():
+        # Same motorcycle correction as the field counts - see
+        # CAR_SHARE_OF_OLD_COUNT. CORRIDOR_DEMAND keeps its original numbers so
+        # the commute pattern stays readable next to the old results.
+        vph = round(nominal_vph * CAR_SHARE_OF_OLD_COUNT)
         if vph <= 0:
             continue
         from_edge, to_edge = CORRIDOR_ROUTE[direction]
@@ -224,7 +308,8 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
         })
         flow_count += 1
         total_vph += vph
-        print(f"  [Corridor] {direction}: {vph} veh/hr")
+        print(f"  [Corridor] {direction}: {vph} veh/hr "
+              f"(from {nominal_vph} before the motorcycle correction)")
 
     # 3. Add background traffic AFTER our flows (all begin="0" flows above
     #    must precede any <vehicle depart="..."> for SUMO's time-ordering rule)
@@ -235,6 +320,13 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
             bg_root = bg_tree.getroot()
             bg_added = 0
             bg_skipped = 0
+            bg_dropped_mc = 0
+            # The background trips carry no vehicle class, so the motorcycle
+            # correction cannot be applied per vehicle - it is applied as a
+            # subsample of the whole set instead. Seeded, because an unseeded
+            # draw would make "the same scenario" differ between the file used
+            # for training and the file used for evaluation.
+            rng = random.Random(BACKGROUND_SAMPLE_SEED)
             
             # Copy vTypes from background if they exist and aren't 'car' (since we already added 'car')
             for child in bg_root:
@@ -272,13 +364,17 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
                         # from before route repair existed, and is dropped.
                         if any(e in base_targets for e in base_edges):
                             bg_skipped += 1
+                        elif rng.random() >= CAR_SHARE_OF_OLD_COUNT:
+                            bg_dropped_mc += 1
                         else:
                             root.append(child)
                             bg_added += 1
                 elif child.tag != "vType": # route definitions, etc.
                     root.append(child)
                     
-            print(f"  [Background] Added {bg_added} vehicles, skipped {bg_skipped} (would interfere with calibrated junctions)")
+            print(f"  [Background] Added {bg_added} vehicles, skipped {bg_skipped} "
+                  f"(would interfere with calibrated junctions), "
+                  f"dropped {bg_dropped_mc} by the motorcycle correction")
         except Exception as e:
             print(f"  Warning: Could not parse background file {background_file}: {e}")
 
@@ -291,10 +387,43 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
     return flow_count
 
 
+def print_survey_consistency():
+    """Check the two surveys against each other, using the road they share.
+
+    257288852's south exit and 269822794's north approach are the same edge
+    (-69366785#4), and likewise 269822794's north exit is 257288852's south
+    approach (69366736#0). So everything counted leaving one junction on that
+    side has to turn up entering the other, give or take the vehicles that
+    join or leave at the driveways in between.
+
+    This is the only independent check available on hand-counted data without
+    going back to the roadside, so it is printed on every run and belongs in
+    the write-up. A gap that suddenly widens means a transcription error.
+    """
+    a, b = EDGE_MAPPING["257288852"], EDGE_MAPPING["269822794"]
+    assert a["outgoing"]["S"] == b["incoming"]["N"], "shared edge assumption broken"
+    assert b["outgoing"]["N"] == a["incoming"]["S"], "shared edge assumption broken"
+
+    print("\n" + "=" * 65)
+    print("CROSS-SURVEY CONSISTENCY (the two junctions share one road)")
+    print("=" * 65)
+    print(f"{'period':<10}{'852 exits S':>13}{'794 enters N':>14}{'gap':>7}"
+          f"{'794 exits N':>14}{'852 enters S':>14}{'gap':>7}")
+    for scenario in SCENARIOS:
+        m = TURNING_COUNTS["257288852"][scenario]
+        n = TURNING_COUNTS["269822794"][scenario]
+        out_s = sum(v for k, v in m.items() if k.endswith("->S"))
+        in_n = sum(v for k, v in n.items() if k.startswith("N->"))
+        out_n = sum(v for k, v in n.items() if k.endswith("->N"))
+        in_s = sum(v for k, v in m.items() if k.startswith("S->"))
+        print(f"{scenario:<10}{out_s:>13}{in_n:>14}{in_n - out_s:>+7}"
+              f"{out_n:>14}{in_s:>14}{in_s - out_n:>+7}")
+
+
 def print_summary():
     """Print a summary table of turning counts across all scenarios."""
     print("\n" + "=" * 65)
-    print("TURNING COUNT SUMMARY (veh/hr, averaged over 2 days)")
+    print("TURNING COUNT SUMMARY (veh/hr, cars only - see data/survey_log.csv)")
     print("=" * 65)
     
     for junction_id, junction_data in TURNING_COUNTS.items():
@@ -377,6 +506,7 @@ if __name__ == "__main__":
     
     # Print summary
     print_summary()
+    print_survey_consistency()
     
     # Generate route files for each scenario
     print("\n\nGenerating route files...")
