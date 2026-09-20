@@ -160,13 +160,20 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
                 
             from_dir, to_dir = movement.split("->")
             
-            # Get corresponding edges
+            # Get corresponding edges. This MUST be fatal, not a warning: a
+            # movement that cannot be mapped is a whole traffic stream silently
+            # missing from the simulation, and a warning line in this script's
+            # output is easy to miss. Two earlier silent-data bugs in this repo
+            # (permuted lane order, undrivable routes) each invalidated every
+            # result that had been produced up to that point.
             try:
                 from_edge = EDGE_MAPPING[junction_id]["incoming"][from_dir]
                 to_edge = EDGE_MAPPING[junction_id]["outgoing"][to_dir]
-            except KeyError:
-                print(f"  Warning: Could not map {movement} at junction {junction_id}")
-                continue
+            except KeyError as e:
+                raise SystemExit(
+                    f"Cannot map movement '{movement}' at junction {junction_id}: "
+                    f"no edge for {e}. Either the direction is misspelled in the "
+                    f"count data, or EDGE_MAPPING is missing that approach.")
             
             # Create flow element using 'from' and 'to'
             flow_id = f"f_{junction_id}_{from_dir}{to_dir}"
@@ -241,13 +248,29 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
                         # We just reject the WHOLE vehicle if ANY of its edges touch our target intersections.
                         edges = route.get("edges", "").split()
                         
+                        # An edge and its reverse ("69366770#0" / "-69366770#0")
+                        # are the two directions of one street, and both feed
+                        # the junction, so a background vehicle on either side
+                        # is filtered. Strip only the single leading sign, not
+                        # every leading '-' the way lstrip('-') would.
                         def get_base_edge(e):
-                            return e.lstrip('-')
-                        
+                            return e[1:] if e.startswith('-') else e
+
                         base_targets = {get_base_edge(e) for e in target_edges}
                         base_edges = {get_base_edge(e) for e in edges}
                         
-                        if any(e in base_targets for e in base_edges) or child.get("id") == "75":
+                        # Until 2026-09-21 this also carried `or id == "75"`,
+                        # an undocumented single-vehicle exclusion. Vehicle 75
+                        # touches none of the calibrated edges; what was wrong
+                        # with it was an undrivable transition at the end of its
+                        # route (-790517004 -> 23841573#5, one of the 130 broken
+                        # routes validate_routes.py still reports in
+                        # routes.rou.xml). repair_routes() now truncates it -
+                        # 62 routes are repaired with the exclusion gone, 61
+                        # with it - and validate_routes.py reports 0 impossible
+                        # routes in all three outputs. So it was a workaround
+                        # from before route repair existed, and is dropped.
+                        if any(e in base_targets for e in base_edges):
                             bg_skipped += 1
                         else:
                             root.append(child)
@@ -358,13 +381,27 @@ if __name__ == "__main__":
     # Generate route files for each scenario
     print("\n\nGenerating route files...")
     scenarios = ["morning", "midday", "evening"]
+    unrepaired = []
     for scenario in scenarios:
         output = f"routes_{scenario}.rou.xml"
         generate_flow_file(scenario, output)
-        repair_routes(output)
+        if not repair_routes(output):
+            unrepaired.append(output)
+
+    # Shipping an unrepaired route file is the failure this whole script exists
+    # to prevent - undrivable routes park a vehicle across a green lane forever
+    # and inflated measured delay by ~16%. Never report success after it.
+    if unrepaired:
+        raise SystemExit(
+            "\n!! ROUTE REPAIR FAILED for: " + ", ".join(unrepaired) +
+            "\n!! These files contain undrivable routes. Do NOT train or"
+            "\n!! evaluate on them - see repair_routes() and validate_routes.py.")
 
     print("\nDone! Generated 3 route files.")
-    print("\nUsage with existing background routes:")
-    print("  sumo -n map.net.xml -r routes.rou.xml,routes_morning.rou.xml")
-    print("  sumo -n map.net.xml -r routes.rou.xml,routes_midday.rou.xml")
-    print("  sumo -n map.net.xml -r routes.rou.xml,routes_evening.rou.xml")
+    print("\nEach file already contains its own filtered copy of the background")
+    print("traffic, so load ONE of them alone - adding routes.rou.xml as well")
+    print("would double the background and re-admit the vehicles that were")
+    print("deliberately filtered out of the two calibrated junctions:")
+    print("  sumo -n map.net.xml -r routes_morning.rou.xml")
+    print("  sumo -n map.net.xml -r routes_midday.rou.xml")
+    print("  sumo -n map.net.xml -r routes_evening.rou.xml")

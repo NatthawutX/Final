@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<!-- generated on 2026-08-22T19:26:57.322601+07:00 by Eclipse SUMO duarouter 1.27.1
+<!-- generated on 2026-09-21T06:50:15.373755+07:00 by Eclipse SUMO duarouter 1.27.1
 <duarouterConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/duarouterConfiguration.xsd">
 
     <input>
@@ -635,6 +635,9 @@
     </vehicle>
     <vehicle id="f_269822794_EN.8" type="car" depart="112.06" departLane="best" departSpeed="max">
         <route edges="24836121#0 69366736#0"/>
+    </vehicle>
+    <vehicle id="75" type="passenger" depart="112.50">
+        <route edges="-436969362#1 33196012#0 -33196012#1 69366767#13 436969362#2 33195372#0 949676176#0 34369589#0 23841573#5"/>
     </vehicle>
     <vehicle id="f_257288852_WS.6" type="car" depart="112.50" departLane="best" departSpeed="max">
         <route edges="-69709912#6 -69366785#4"/>
