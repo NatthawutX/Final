@@ -11,6 +11,7 @@ else:
     sys.exit("Please declare environment variable 'SUMO_HOME'")
 
 import traci
+from traci import constants as tc
 import sumolib
 
 _label_counter = 0
@@ -39,6 +40,54 @@ REWARD_W_QUEUE = 1.0 / 25.0
 REWARD_W_FAIRNESS = 1.0 / 25.0
 REWARD_W_PRESSURE = 1.0 / 50.0
 REWARD_W_SWITCH = 1.0 / 125.0
+
+# Stop-count term, term 7 in _compute_local_reward. DEFAULT 0.0 ON PURPOSE:
+# with the weight at zero the reward is bit-identical to the pre-2026-09-22
+# function, so every model and number in the current result set stays
+# reproducible. Pass reward_w_stops=... through env_creator to switch it on.
+#
+# It exists because the queue term charges for vehicles that ARE standing but
+# nothing charges for BRINGING a vehicle to a halt, so a controller is free to
+# trade three short stops for one long one - which is exactly what the learned
+# policies did, and why they lose to a plain fast cycle on corridor stops while
+# winning on waiting time. On the cars-only demand the corridor still loses 98 s
+# per vehicle (31% of its travel time) to stopping at six signals in a row, and
+# that is the delay a green wave removes.
+REWARD_W_STOPS = 0.0
+
+# --- Reward profiles --------------------------------------------------------
+# "v1" is the set of weights above: what every model up to and including the
+# 2026-09-21 result set was trained on. Kept byte-exact so those runs stay
+# reproducible; it is still the default.
+#
+# "v2" recalibrates for the cars-only demand and adds the stop term. The v1
+# weights were fitted to measured magnitudes on the motorcycle-era counts, and
+# the cars-only survey broke that balance completely, because the terms do not
+# scale with demand the same way. Measured per-agent episode sums for
+# always-switch (morning, seed 10001), v1 weights, then v2:
+#
+#     term        raw     v1 share   v2 share
+#     wait      8784.0       6.4%      25.1%
+#     queue      522.3      15.3%      15.3%
+#     fairness  1853.7      54.3%      15.1%
+#     pressure   596.5       8.7%       9.9%
+#     switch    2611.5      15.3%      19.9%
+#     stops      271.2         -       15.3%
+#
+# Waiting time is a SUM over vehicles, so it fell 35x when demand fell ~3x;
+# fairness is a per-vehicle RATIO on the worst lane, so it only fell 3.6x and
+# ended up as 54% of the signal. Under v1 the agents are mostly being told
+# "never let one approach's average wait grow", which a fast cycle already
+# does - so the reward was rewarding the always-switch behaviour the runs
+# converged to, and total delay was only 6.4% of what they optimized.
+REWARD_PROFILES = {
+    "v1": {"wait": REWARD_W_WAIT, "queue": REWARD_W_QUEUE,
+           "fairness": REWARD_W_FAIRNESS, "pressure": REWARD_W_PRESSURE,
+           "switch": REWARD_W_SWITCH, "stops": REWARD_W_STOPS},
+    "v2": {"wait": 1.0 / 256.0, "queue": 1.0 / 25.0,
+           "fairness": 1.0 / 90.0, "pressure": 1.0 / 44.0,
+           "switch": 1.0 / 96.0, "stops": 1.0 / 13.0},
+}
 REWARD_TELEPORT_PENALTY = 5.0
 REWARD_STARVE_THRESHOLD = 100.0  # seconds of average per-vehicle wait
 
@@ -50,9 +99,23 @@ class SumoMultiAgentEnv(ParallelEnv):
                  target_tls=None, use_gui=False, sim_max_time=3600,
                  reward_mode="local", reward_alpha=0.5,
                  max_neighbors=None, label=None, seed=None,
-                 tripinfo_file=None):
+                 tripinfo_file=None, reward_profile="v1", reward_w_stops=None):
         super().__init__()
         self.net_file = net_file
+
+        # Reward weights. "v1" is the default and is byte-identical to the
+        # reward every model up to 2026-09-21 was trained on; see
+        # REWARD_PROFILES. reward_w_stops overrides just the stop weight, so
+        # "v1 plus stops" can be run without also changing the other five.
+        if reward_profile not in REWARD_PROFILES:
+            raise ValueError(f"reward_profile must be one of "
+                             f"{sorted(REWARD_PROFILES)}, got {reward_profile!r}")
+        self.reward_profile = reward_profile
+        self.rw = dict(REWARD_PROFILES[reward_profile])
+        if reward_w_stops is not None:
+            self.rw["stops"] = float(reward_w_stops)
+        # the per-second stop sampling is only set up when the term is live
+        self.reward_w_stops = self.rw["stops"]
 
         # Phase G: when set, SUMO writes a per-vehicle tripinfo XML for the
         # episode (travel time, stop count, time loss). Opt-in and off during
@@ -316,6 +379,7 @@ class SumoMultiAgentEnv(ParallelEnv):
 
         self.agents = self.possible_agents[:]
         self.sim_step = 0
+        self._init_stop_tracking()
 
         for agent in self.agents:
             self.last_measure[agent] = {"total_waiting": 0.0}
@@ -326,6 +390,55 @@ class SumoMultiAgentEnv(ParallelEnv):
         infos = {agent: {} for agent in self.agents}
 
         return observations, infos
+
+    def _init_stop_tracking(self):
+        """Subscribe every controlled lane to its halting count.
+
+        Sampling stops needs a reading once per simulated second; querying each
+        of the ~50 controlled lanes individually would turn one traci round trip
+        per second into fifty. A subscription returns them all in the batch that
+        simulationStep() already fetches.
+
+        Called from reset() rather than __init__ because subscriptions belong to
+        the traci connection, and reset() opens a new one.
+        """
+        self._stop_lane_agents = {}
+        self._prev_halting = {}
+        self._stops_this_step = {a: 0.0 for a in self.possible_agents}
+        if self.reward_w_stops <= 0.0:
+            return  # default configuration: no subscriptions, no per-second work
+        for agent in self.possible_agents:
+            for lane in self.tls_lanes[agent]:
+                self._stop_lane_agents.setdefault(lane, []).append(agent)
+        for lane in self._stop_lane_agents:
+            self.conn.lane.subscribe(lane, [tc.LAST_STEP_VEHICLE_HALTING_NUMBER])
+            self._prev_halting[lane] = 0
+
+    def _sample_stops(self):
+        """Count vehicles that came to a halt during the last simulated second.
+
+        Only the positive part of the change in each lane's halting count is
+        taken, so a lane that gains two stopped vehicles and discharges two in
+        the same second registers nothing. That undercounts, and the alternative
+        - reading every vehicle's speed every second - costs far more traci
+        traffic than the term is worth. The bias applies identically to every
+        controller being compared, and the quantity actually reported in the
+        results is SUMO's own stop count from tripinfo, not this one: this is a
+        training signal, not a metric.
+        """
+        if self.reward_w_stops <= 0.0:
+            return
+        results = self.conn.lane.getAllSubscriptionResults()
+        for lane, agents in self._stop_lane_agents.items():
+            sub_res = results.get(lane)
+            if not sub_res:
+                continue
+            now = sub_res.get(tc.LAST_STEP_VEHICLE_HALTING_NUMBER, 0)
+            gained = now - self._prev_halting[lane]
+            self._prev_halting[lane] = now
+            if gained > 0:
+                for agent in agents:
+                    self._stops_this_step[agent] += gained
 
     def state(self):
         """Global state for a centralized critic (CTDE training only - never
@@ -391,11 +504,13 @@ class SumoMultiAgentEnv(ParallelEnv):
         #    continue their green normally through this sub-phase.
         # =====================================================
         self.step_teleports = 0
+        self._stops_this_step = {a: 0.0 for a in self.possible_agents}
 
         for _ in range(self.yellow_duration):
             self.conn.simulationStep()
             self.sim_step += 1
             self.step_teleports += self.conn.simulation.getStartingTeleportNumber()
+            self._sample_stops()
 
         # =====================================================
         # 3. Apply New Green Phases directly
@@ -424,6 +539,7 @@ class SumoMultiAgentEnv(ParallelEnv):
                 self.conn.simulationStep()
                 self.sim_step += 1
                 self.step_teleports += self.conn.simulation.getStartingTeleportNumber()
+                self._sample_stops()
 
                 if self.conn.simulation.getMinExpectedNumber() <= 0:
                     is_done = True
@@ -578,13 +694,22 @@ class SumoMultiAgentEnv(ParallelEnv):
         if self.step_teleports > 0 and worst_avg_wait > REWARD_STARVE_THRESHOLD:
             teleport_penalty = REWARD_TELEPORT_PENALTY * self.step_teleports
 
+        # 7. Stops: vehicles brought to a halt on this agent's approaches
+        #    during this decision step. The queue term above charges for
+        #    standing still; nothing charged for the act of stopping, so the
+        #    policies were free to trade three short stops for one long one.
+        #    Weight defaults to 0.0 - see REWARD_W_STOPS.
+        new_stops = getattr(self, "_stops_this_step", {}).get(agent, 0.0)
+
         self.last_measure[agent]["total_waiting"] = total_waiting
 
-        return -(REWARD_W_WAIT * total_waiting
-                 + REWARD_W_QUEUE * queue
-                 + REWARD_W_FAIRNESS * worst_avg_wait
-                 + REWARD_W_PRESSURE * pressure
-                 + REWARD_W_SWITCH * switch_cost
+        w = self.rw
+        return -(w["wait"] * total_waiting
+                 + w["queue"] * queue
+                 + w["fairness"] * worst_avg_wait
+                 + w["pressure"] * pressure
+                 + w["switch"] * switch_cost
+                 + w["stops"] * new_stops
                  + teleport_penalty)
 
     def observation_space(self, agent):

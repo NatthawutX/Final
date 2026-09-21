@@ -27,7 +27,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from sumo_env import env_creator
+from sumo_env import env_creator, REWARD_PROFILES
 from mappo_model import (Actor, IndependentActors, CentralizedCritic,
                          agent_onehot_matrix, make_actor)
 
@@ -96,7 +96,8 @@ def vec_step(envs, actions_per_env, executor):
     return list(executor.map(lambda p: p[0].step(p[1]), zip(envs, actions_per_env)))
 
 
-def make_envs(num_envs, net_file, route_file, sim_max_time, reward_mode, reward_alpha, base_seed, use_gui=False):
+def make_envs(num_envs, net_file, route_file, sim_max_time, reward_mode, reward_alpha, base_seed, use_gui=False,
+              reward_profile="v1", reward_w_stops=None):
     envs = []
     for i in range(num_envs):
         envs.append(env_creator({
@@ -105,6 +106,8 @@ def make_envs(num_envs, net_file, route_file, sim_max_time, reward_mode, reward_
             "sim_max_time": sim_max_time,
             "reward_mode": reward_mode,
             "reward_alpha": reward_alpha,
+            "reward_profile": reward_profile,
+            "reward_w_stops": reward_w_stops,
             "seed": base_seed + i,
             "use_gui": use_gui and i == 0,  # only show GUI for the first instance if requested
         }))
@@ -159,6 +162,14 @@ def main():
                              "network seeing ~1/N of the experience.")
     parser.add_argument("--reward-mode", type=str, default="local", choices=["local", "team", "mixed"])
     parser.add_argument("--reward-alpha", type=float, default=0.5)
+    parser.add_argument("--reward-profile", type=str, default="v1",
+                        choices=sorted(REWARD_PROFILES),
+                        help="Reward weight set for TRAINING. v1 is what every model up to "
+                             "2026-09-21 used; v2 recalibrates for the cars-only demand and "
+                             "adds the stop term. Evaluation always uses v1 - see below.")
+    parser.add_argument("--reward-w-stops", type=float, default=None,
+                        help="Override just the stop weight, e.g. --reward-profile v1 "
+                             "--reward-w-stops 0.0769 to add stops without rebalancing")
     parser.add_argument("--run-name", type=str, default=None,
                          help="Overrides the models_mappo/logs_mappo subdirectory name "
                               "(default: MAPPO, or MAPPO_<reward-mode> if not local). "
@@ -206,15 +217,23 @@ def main():
         log_path = os.path.join(log_dir, f"train_log_{n}.csv")
 
     print(f"\n>> Starting Training: MAPPO (CTDE - centralized critic, decentralized actor)")
+    print(f"Reward profile: {args.reward_profile}"
+          + (f" (stop weight overridden to {args.reward_w_stops})" if args.reward_w_stops is not None else "")
+          + "  [eval always scored on v1]")
     print(f"Reward mode: {args.reward_mode}" + (f" (alpha={args.reward_alpha})" if args.reward_mode == "mixed" else ""))
     print(f"Parallel SUMO instances: {args.num_envs}, rollout_steps={args.rollout_steps}\n")
 
     envs = make_envs(args.num_envs, net_file, route_file, sim_max_time,
-                      args.reward_mode, args.reward_alpha, base_seed=args.seed, use_gui=args.gui)
+                      args.reward_mode, args.reward_alpha, base_seed=args.seed, use_gui=args.gui,
+                      reward_profile=args.reward_profile, reward_w_stops=args.reward_w_stops)
     eval_env = env_creator({
         "net_file": net_file, "route_file": route_file, "sim_max_time": sim_max_time,
         "reward_mode": "local",  # always score eval on the raw local reward, regardless of training reward_mode,
                                   # so runs with different --reward-mode remain comparable on the same yardstick
+        # Same argument for the weights: eval stays on profile v1 (the default)
+        # whatever the run trains on, so best_eval and the checkpoint it selects
+        # mean the same thing across every run in the sweep. A v2-trained run
+        # scored on v2 would be reporting a different quantity.
         "seed": args.seed + 9999,
     })
 
