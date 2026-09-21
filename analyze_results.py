@@ -135,6 +135,12 @@ def win_counts(data, reference, verdicts):
     thesis that conflates them is making the stronger one without evidence."""
     best_at = defaultdict(int)
     sig_at = defaultdict(int)
+    worse_at = defaultdict(int)
+    # Every method that appears in the data, so one that scores zero is listed
+    # with a zero instead of dropping off the table. A method that is worse
+    # than the reference everywhere used to vanish silently, which reads as
+    # "not evaluated" rather than "lost".
+    seen = set()
     n_metrics = 0
     for metric, label, lower_is_better in ANALYSIS_SPEC:
         if metric not in data:
@@ -144,21 +150,23 @@ def win_counts(data, reference, verdicts):
         if not samples:
             continue
         n_metrics += 1
+        seen |= set(samples)
         winner = (min if lower_is_better else max)(samples, key=lambda m: np.nanmean(samples[m]))
         best_at[winner] += 1
         for m, r in verdicts.get(metric, {}).items():
-            if r["significant"] and r["better"]:
-                sig_at[m] += 1
+            if r["significant"]:
+                (sig_at if r["better"] else worse_at)[m] += 1
 
     print("\n" + "=" * 100)
     print(f"SCORECARD over {n_metrics} metrics")
     print("=" * 100)
-    print(f"{'Method':<22}{'best mean':>12}{'sig. better than ' + reference:>32}")
+    print(f"{'Method':<22}{'best mean':>12}"
+          f"{'sig. better':>14}{'sig. worse':>13}   (vs {reference})")
     print("-" * 66)
-    for m in sorted(set(best_at) | set(sig_at) | {reference},
-                    key=lambda x: (-best_at[x], -sig_at[x], x)):
-        note = " (reference)" if m == reference else ""
-        print(f"{m:<22}{best_at[m]:>12}{sig_at[m]:>32}{note}")
+    for m in sorted(seen | {reference},
+                    key=lambda x: (-best_at[x], -sig_at[x], worse_at[x], x)):
+        note = "  (reference)" if m == reference else ""
+        print(f"{m:<22}{best_at[m]:>12}{sig_at[m]:>14}{worse_at[m]:>13}{note}")
     return best_at, sig_at
 
 
