@@ -167,6 +167,14 @@ def main():
     parser.add_argument("--eval-every", type=int, default=10, help="Run an eval episode every N updates")
     parser.add_argument("--patience", type=int, default=8, help="Stop after this many evals with no improvement")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--route-file", type=str,
+                        default="routes_morning.rou.xml,routes_midday.rou.xml,"
+                                "routes_evening.rou.xml",
+                        help="Comma-separated scenario route files. Overriding this "
+                             "is how to train against an alternative demand level "
+                             "without overwriting the committed route files - "
+                             "swapping those in place leaves the wrong demand on "
+                             "disk if the run dies partway.")
     parser.add_argument("--gui", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
@@ -176,7 +184,7 @@ def main():
     np.random.seed(args.seed)
 
     net_file = "map.net.xml"
-    route_file = "routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml"
+    route_file = args.route_file
     sim_max_time = 3600
 
     if args.run_name:

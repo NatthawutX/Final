@@ -47,8 +47,10 @@ RUNS = [
 ]
 
 
-def build_cmd(name, script, extra, timesteps):
+def build_cmd(name, script, extra, timesteps, patience):
     cmd = [sys.executable, "-u", script, "--timesteps", str(timesteps)]
+    if script != "train_sb3.py":
+        cmd += ["--patience", str(patience)]
     cmd += extra
     # train_sb3.py names its own output directory by algorithm
     if script != "train_sb3.py":
@@ -59,6 +61,12 @@ def build_cmd(name, script, extra, timesteps):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--timesteps", type=int, default=150000)
+    # Default patience of 8 stopped MAPPO_independent at update 100 of 292 and
+    # left a policy that barely used its observations (2.6% extend, 1.6% flip
+    # rate). Run to the full budget instead: the eval was still improving at
+    # the last update, and the finished model beats always-switch on 5 of 8
+    # metrics where the early-stopped one beat it on none.
+    p.add_argument("--patience", type=int, default=40)
     p.add_argument("--only", default="",
                    help="comma-separated run names; default is all of them")
     p.add_argument("--dry-run", action="store_true")
@@ -74,13 +82,13 @@ def main():
     print(f">> {len(runs)} training run(s), {args.timesteps} timesteps each, "
           f"one at a time")
     for i, (name, script, extra) in enumerate(runs, 1):
-        print(f"   {i}. {name:<20} {' '.join(build_cmd(name, script, extra, args.timesteps)[1:])}")
+        print(f"   {i}. {name:<20} {' '.join(build_cmd(name, script, extra, args.timesteps, args.patience)[1:])}")
     if args.dry_run:
         return 0
 
     results, t_sweep = [], time.time()
     for i, (name, script, extra) in enumerate(runs, 1):
-        cmd = build_cmd(name, script, extra, args.timesteps)
+        cmd = build_cmd(name, script, extra, args.timesteps, args.patience)
         log_path = os.path.join(LOG_DIR, f"{name}.log")
         print(f"\n{'=' * 70}\n>> [{i}/{len(runs)}] {name}  ->  {log_path}\n"
               f">> {' '.join(cmd)}\n{'=' * 70}", flush=True)
