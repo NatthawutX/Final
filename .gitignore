@@ -28,3 +28,4 @@ progress_presentation.pptx
 # kept only so the superseded numbers can be traced
 archive_oldcounts/
 train_logs/
+ablation_models/
