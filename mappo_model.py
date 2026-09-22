@@ -30,6 +30,55 @@ def _mlp(in_dim, hidden_sizes, out_dim, activation=nn.Tanh):
     return nn.Sequential(*layers)
 
 
+# Finite stand-in for -inf: masked_fill with -inf makes Categorical produce
+# NaNs the moment an entire row is masked, and a bug elsewhere should surface as
+# a visibly wrong action rather than as NaNs spreading through the loss.
+MASKED_LOGIT = -1e9
+
+
+class _ActionMaskMixin:
+    """Per-junction action mask, applied to whatever forward() produces.
+
+    The junctions on this network have 3 or 4 green phases. Under
+    action_mode="phase" the action space is sized to the largest so the batched
+    action tensors stay rectangular, which leaves the last action invalid at a
+    3-phase junction. That is a fixed property of the junction, not of the
+    traffic state, so the mask is handed to the model once and kept as a buffer
+    instead of being carried through the rollout alongside every observation.
+
+    Masking the OUTPUT rather than filtering afterwards is what keeps the rest
+    of the algorithm honest: an invalid action cannot be sampled, so it never
+    enters a log-prob, an entropy term, an argmax, or the mixer.
+
+    The buffer is non-persistent on purpose - it must not enter state_dict, or
+    checkpoints from before this existed would fail to load and every saved
+    actor would carry a copy of network geometry it can rederive.
+    """
+
+    def set_action_mask(self, mask):
+        """mask: (n_agents, act_dim) boolean, rows in possible_agents order.
+
+        Placed on the module's own device rather than wherever the caller built
+        it, so this is safe to call before or after .to(device) - indexing a CPU
+        mask with CUDA indices raises, and the call order is easy to get wrong.
+        """
+        t = torch.as_tensor(mask, dtype=torch.bool)
+        try:
+            t = t.to(next(self.parameters()).device)
+        except StopIteration:      # a module with no parameters yet
+            pass
+        if hasattr(self, "action_mask"):
+            self.action_mask = t
+        else:
+            self.register_buffer("action_mask", t, persistent=False)
+
+    def _apply_action_mask(self, out, agent_onehot):
+        mask = getattr(self, "action_mask", None)
+        if mask is None or agent_onehot is None:
+            return out
+        return out.masked_fill(~mask[agent_onehot.argmax(dim=-1)], MASKED_LOGIT)
+
+
 class _PolicyBase(nn.Module):
     """Sampling/eval behaviour shared by both actor layouts. Subclasses only
     need to implement forward(obs, agent_onehot) -> logits."""
@@ -47,7 +96,7 @@ class _PolicyBase(nn.Module):
         return action, logprob
 
 
-class Actor(_PolicyBase):
+class Actor(_ActionMaskMixin, _PolicyBase):
     """Shared-weight actor: ONE network for every intersection, told which one
     it is acting for by an agent-id one-hot appended to the observation.
 
@@ -63,10 +112,10 @@ class Actor(_PolicyBase):
 
     def forward(self, obs, agent_onehot=None):
         x = torch.cat([obs, agent_onehot], dim=-1) if self.use_agent_id else obs
-        return self.body(x)  # logits, shape (B, act_dim)
+        return self._apply_action_mask(self.body(x), agent_onehot)  # (B, act_dim)
 
 
-class PerAgentMLPs(nn.Module):
+class PerAgentMLPs(_ActionMaskMixin, nn.Module):
     """N fully separate MLPs, one per intersection, routed by agent-id one-hot.
 
     Holds no assumption about what the outputs mean - MAPPO reads them as
@@ -96,10 +145,10 @@ class PerAgentMLPs(nn.Module):
         out = torch.empty(obs.shape[0], self.out_dim,
                           device=obs.device, dtype=obs.dtype)
         for a in range(self.n_agents):
-            mask = idx == a
-            if mask.any():
-                out[mask] = self.actors[a](obs[mask])
-        return out
+            rows = idx == a
+            if rows.any():
+                out[rows] = self.actors[a](obs[rows])
+        return self._apply_action_mask(out, agent_onehot)
 
     def save_per_agent(self, out_dir, agent_names):
         """Write one deployable file per intersection: actor_<tls_id>.pt.
@@ -145,7 +194,22 @@ def make_actor(actor_mode, obs_dim, n_agents, act_dim=2, hidden_sizes=(128, 128)
     raise ValueError(f"unknown actor_mode {actor_mode!r} (expected 'shared' or 'independent')")
 
 
-def load_actor(path, obs_dim, n_agents, device=None, act_dim=2, hidden_sizes=(128, 128)):
+def _infer_act_dim(state, mode):
+    """Read the action-space size off the checkpoint's final layer.
+
+    A cyclic actor ends in a 2-unit layer and a phase-selection actor in a
+    4-unit one, and nothing else in the file says which. Inferring it means the
+    evaluation and deployment scripts do not have to be told the action mode a
+    checkpoint was trained in, and cannot silently build the wrong-sized model.
+    """
+    prefix = "actors.0." if mode == "independent" else "body."
+    layers = [(int(k[len(prefix):].split(".")[0]), v.shape[0])
+              for k, v in state.items()
+              if k.startswith(prefix) and k.endswith(".weight") and v.ndim == 2]
+    return max(layers)[1] if layers else None
+
+
+def load_actor(path, obs_dim, n_agents, device=None, act_dim=None, hidden_sizes=(128, 128)):
     """Load a checkpoint written by either actor layout.
 
     The two layouts have incompatible parameter shapes (the shared actor takes
@@ -156,6 +220,8 @@ def load_actor(path, obs_dim, n_agents, device=None, act_dim=2, hidden_sizes=(12
     """
     state = torch.load(path, map_location=device or "cpu")
     mode = "independent" if any(k.startswith("actors.") for k in state) else "shared"
+    if act_dim is None:
+        act_dim = _infer_act_dim(state, mode) or 2
     actor = make_actor(mode, obs_dim, n_agents, act_dim=act_dim, hidden_sizes=hidden_sizes)
     actor.load_state_dict(state)
     if device is not None:

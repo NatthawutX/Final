@@ -19,6 +19,8 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import torch
 
+from mappo_model import _infer_act_dim
+
 from sumo_env import env_creator
 from compare_algorithms import (BASE_SEEDS, make_mappo_predict_fn,
                                 make_sb3_predict_fn, make_fixed_time_predict_fn,
@@ -129,9 +131,32 @@ def resolve_vdn_path(run_name):
     return None
 
 
-def build_method_registry(device):
-    """label -> factory(eval_env) -> predict_fn, for every model present on disk."""
+def checkpoint_action_dim(path):
+    """How many actions the saved actor was trained with, or None if unreadable.
+
+    A cyclic checkpoint ends in a 2-unit layer and a phase-selection one in a
+    4-unit layer, so the file itself says which action space it belongs to.
+    """
+    try:
+        state = torch.load(path, map_location="cpu")
+        mode = "independent" if any(k.startswith("actors.") for k in state) else "shared"
+        return _infer_act_dim(state, mode)
+    except Exception:
+        return None
+
+
+def build_method_registry(device, n_actions=None):
+    """label -> factory(eval_env) -> predict_fn, for every model present on disk.
+
+    n_actions filters out checkpoints belonging to the other action space.
+    Both sets live side by side under models_mappo/ and models_vdn/, and a
+    cyclic actor simply cannot act in a phase-selection env - its output layer
+    is the wrong size. Skipped models are named on stdout rather than dropped
+    quietly, because "my model is missing from the results" should never be
+    something you have to discover from the CSV.
+    """
     registry = {}
+    skipped = []
     registry["Fixed-time"] = make_fixed_time_predict_fn
     # control condition: the degenerate 15s cycle that a collapsed policy
     # reduces to (see make_always_switch_predict_fn)
@@ -153,6 +178,10 @@ def build_method_registry(device):
         run_name = os.path.basename(d)
         path = resolve_mappo_path(run_name)
         if path:
+            got = checkpoint_action_dim(path)
+            if n_actions is not None and got is not None and got != n_actions:
+                skipped.append((run_name, got))
+                continue
             registry[run_name] = (lambda p: (lambda env: make_mappo_predict_fn(p, env, device)))(path)
 
     for d in sorted(glob.glob("models_vdn/*")):
@@ -161,7 +190,17 @@ def build_method_registry(device):
         run_name = os.path.basename(d)
         path = resolve_vdn_path(run_name)
         if path:
+            got = checkpoint_action_dim(path)
+            if n_actions is not None and got is not None and got != n_actions:
+                skipped.append((run_name, got))
+                continue
             registry[run_name] = (lambda p: (lambda env: make_mappo_predict_fn(p, env, device)))(path)
+
+    if skipped:
+        print(f">> skipping {len(skipped)} checkpoint(s) trained for a different "
+              f"action space (this run needs {n_actions} actions):")
+        for run_name, got in skipped:
+            print(f"     {run_name} ({got} actions)")
 
     return registry
 
@@ -211,6 +250,11 @@ def main():
                         help="Comma-separated subset of method labels to run (default: everything found on disk)")
     parser.add_argument("--tripinfo-dir", type=str, default="run_logs",
                         help="Scratch directory for the per-episode tripinfo file")
+    parser.add_argument("--action-mode", type=str, default="cyclic",
+                        choices=["cyclic", "phase"],
+                        help="Action space to evaluate in. Learned checkpoints only "
+                             "load in the mode they were trained on - a cyclic actor "
+                             "has 2 outputs and a phase actor has 4.")
     parser.add_argument("--csv-out", type=str, default="results_metrics.csv",
                         help="Raw per-episode metrics, read by analyze_results.py "
                              "for the significance tests and figures")
@@ -224,10 +268,18 @@ def main():
         "net_file": "map.net.xml",
         "route_file": "routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml",
         "sim_max_time": 3600,
+        "action_mode": args.action_mode,
     }
     device = torch.device("cpu")
 
-    registry = build_method_registry(device)
+    # Ask the env how big the action space is rather than hardcoding it, then
+    # keep only the checkpoints that match. One throwaway SUMO start.
+    _probe = env_creator(env_config)
+    n_actions = _probe.action_spaces[_probe.possible_agents[0]].n
+    _probe.close()
+    print(f">> action_mode={args.action_mode}, {n_actions} actions")
+
+    registry = build_method_registry(device, n_actions=n_actions)
     if args.methods:
         wanted = [m.strip() for m in args.methods.split(",")]
         missing = [m for m in wanted if m not in registry]

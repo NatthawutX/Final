@@ -88,6 +88,15 @@ REWARD_PROFILES = {
            "fairness": 1.0 / 90.0, "pressure": 1.0 / 44.0,
            "switch": 1.0 / 96.0, "stops": 1.0 / 13.0},
 }
+# A green phase that the policy has not selected for this long pre-empts the
+# policy's choice. Only relevant in action_mode="phase": the cyclic action
+# space guaranteed every approach was served once per cycle, and free phase
+# selection removes that guarantee, so an approach with light demand could be
+# held at red indefinitely. 180 s is an ordinary maximum-red figure; the
+# override is counted in info so its frequency can be reported rather than
+# hidden.
+MAX_PHASE_STARVE = 180.0
+
 REWARD_TELEPORT_PENALTY = 5.0
 REWARD_STARVE_THRESHOLD = 100.0  # seconds of average per-vehicle wait
 
@@ -99,7 +108,8 @@ class SumoMultiAgentEnv(ParallelEnv):
                  target_tls=None, use_gui=False, sim_max_time=3600,
                  reward_mode="local", reward_alpha=0.5,
                  max_neighbors=None, label=None, seed=None,
-                 tripinfo_file=None, reward_profile="v1", reward_w_stops=None):
+                 tripinfo_file=None, reward_profile="v1", reward_w_stops=None,
+                 action_mode="cyclic"):
         super().__init__()
         self.net_file = net_file
 
@@ -110,6 +120,21 @@ class SumoMultiAgentEnv(ParallelEnv):
         if reward_profile not in REWARD_PROFILES:
             raise ValueError(f"reward_profile must be one of "
                              f"{sorted(REWARD_PROFILES)}, got {reward_profile!r}")
+        # "cyclic"  - Discrete(2), 0 = extend / 1 = advance to the NEXT green
+        #             phase in the light's own order. The original action space;
+        #             every model up to 2026-09-22 was trained on it and it is
+        #             still the default so those checkpoints keep loading.
+        # "phase"   - Discrete(max green phases), the action IS the green phase
+        #             to show. Lets a controller skip an approach with no
+        #             traffic, which the cyclic space cannot express: measured
+        #             on this network, 55.3% of decisions show green to a phase
+        #             with no vehicles on it at all, and 32.7% do so while
+        #             another phase has a queue. Both the learned policies and
+        #             always-switch score the same there, because the action
+        #             space, not the policy, is what forbids skipping.
+        if action_mode not in ("cyclic", "phase"):
+            raise ValueError(f"action_mode must be 'cyclic' or 'phase', got {action_mode!r}")
+        self.action_mode = action_mode
         self.reward_profile = reward_profile
         self.rw = dict(REWARD_PROFILES[reward_profile])
         if reward_w_stops is not None:
@@ -206,6 +231,9 @@ class SumoMultiAgentEnv(ParallelEnv):
                 'logic': logic,
                 'program_id': program_id,
                 'green_indices': green_phases,
+                # seconds since each green phase was last shown; reset() sets it
+                # per episode, kept here so the key exists before the first reset
+                'time_since_served': [0.0] * len(green_phases),
                 'yellow_dict': yellow_dict,
                 'current_green_idx': 0,
                 'time_since_last_change': 0
@@ -309,9 +337,20 @@ class SumoMultiAgentEnv(ParallelEnv):
             for tls_id in self.possible_agents
         }
 
-        # Action Space = 0 (Extend Current Green Phase) or 1 (Switch to Next Green Phase)
+        # Junctions here have 3 or 4 green phases. In "phase" mode the action
+        # space is sized to the maximum so every agent shares one Discrete(n),
+        # which keeps the batched action tensors in the trainers rectangular;
+        # the surplus actions at a 3-phase junction are masked out in the
+        # policy (see action_mask_matrix) rather than clamped, so they can
+        # never be sampled and never appear in a log-prob or an entropy term.
+        self.n_green_phases = {
+            tls_id: len(self.tls_phases[tls_id]['green_indices'])
+            for tls_id in self.possible_agents
+        }
+        self.max_green_phases = max(self.n_green_phases.values())
+        n_actions = 2 if self.action_mode == "cyclic" else self.max_green_phases
         self.action_spaces = {
-            tls_id: gym.spaces.Discrete(2)
+            tls_id: gym.spaces.Discrete(n_actions)
             for tls_id in self.possible_agents
         }
 
@@ -385,6 +424,8 @@ class SumoMultiAgentEnv(ParallelEnv):
             self.last_measure[agent] = {"total_waiting": 0.0}
             self.tls_phases[agent]['current_green_idx'] = 0
             self.tls_phases[agent]['time_since_last_change'] = 0
+            self.tls_phases[agent]['time_since_served'] = [
+                0.0] * len(self.tls_phases[agent]['green_indices'])
 
         observations = {agent: self._compute_observation(agent) for agent in self.agents}
         infos = {agent: {} for agent in self.agents}
@@ -471,28 +512,54 @@ class SumoMultiAgentEnv(ParallelEnv):
         # Taken from the applied actions rather than inferred from
         # time_since_last_change, so a forced max_green switch counts too.
         self._switched_this_step = set()
+        self._starve_overrides = 0
         for agent, action in actions.items():
+            ph = self.tls_phases[agent]
+            n_green = len(ph['green_indices'])
+            current_green_idx = ph['current_green_idx']
 
-            # Safety net: force switch if green time exceeded max
-            if action == 0 and self.tls_phases[agent]['time_since_last_change'] >= self.max_green:
-                action = 1
+            # Resolve the action to a TARGET green phase index. The two action
+            # spaces differ only here; everything below is shared.
+            if self.action_mode == "cyclic":
+                target_idx = ((current_green_idx + 1) % n_green) if action == 1 else current_green_idx
+            else:
+                # The action is the phase to show. Masked policies never emit an
+                # index a junction does not have, but clamp defensively so a
+                # hand-written controller cannot index out of range.
+                target_idx = int(action) % n_green
 
-            if action == 1:
-                current_green_idx = self.tls_phases[agent]['current_green_idx']
-                next_green_idx = (current_green_idx + 1) % len(self.tls_phases[agent]['green_indices'])
+            # Safety net 1: max green. Holding one phase past max_green is never
+            # allowed, whatever was asked for.
+            if target_idx == current_green_idx and ph['time_since_last_change'] >= self.max_green:
+                target_idx = (current_green_idx + 1) % n_green
 
-                current_sumo_phase = self.tls_phases[agent]['green_indices'][current_green_idx]
-                next_sumo_phase = self.tls_phases[agent]['green_indices'][next_green_idx]
+            # Safety net 2: starvation. The cyclic order used to guarantee that
+            # every approach was served once per cycle; free phase selection
+            # does not, so a phase nobody chooses could sit at red forever.
+            if self.action_mode == "phase" and target_idx == current_green_idx:
+                overdue = [i for i in range(n_green)
+                           if ph['time_since_served'][i] >= MAX_PHASE_STARVE]
+                if overdue:
+                    target_idx = max(overdue, key=lambda i: ph['time_since_served'][i])
+                    self._starve_overrides += 1
 
-                # Set yellow phase using SUMO's native phase definition (safe, stays in program)
-                yellow_idx = self.tls_phases[agent]['yellow_dict'].get(current_sumo_phase)
+            if target_idx != current_green_idx:
+                current_sumo_phase = ph['green_indices'][current_green_idx]
+                next_sumo_phase = ph['green_indices'][target_idx]
+
+                # Yellow comes from SUMO's own phase definition for the phase we
+                # are LEAVING, so the clearance interval is always the one the
+                # network designer wrote for that movement. This is why jumping
+                # to an arbitrary phase is safe: never write signal strings by
+                # hand, that is what previously locked lights into "online" mode.
+                yellow_idx = ph['yellow_dict'].get(current_sumo_phase)
                 if yellow_idx is not None:
                     self.conn.trafficlight.setPhase(agent, yellow_idx)
 
                 pending_green_phases[agent] = next_sumo_phase
                 self._switched_this_step.add(agent)
-                self.tls_phases[agent]['current_green_idx'] = next_green_idx
-                self.tls_phases[agent]['time_since_last_change'] = 0
+                ph['current_green_idx'] = target_idx
+                ph['time_since_last_change'] = 0
             # Note: time_since_last_change for extending agents is updated AFTER yellow is determined
 
         # =====================================================
@@ -529,6 +596,16 @@ class SumoMultiAgentEnv(ParallelEnv):
         for agent in self.agents:
             if agent not in pending_green_phases:
                 self.tls_phases[agent]['time_since_last_change'] += self.decision_interval
+
+        # How long each green phase has gone unserved, for the starvation guard
+        # above. Kept for both action modes so the two are measured the same way.
+        for agent in self.agents:
+            ph = self.tls_phases[agent]
+            for i in range(len(ph['green_indices'])):
+                if i == ph['current_green_idx']:
+                    ph['time_since_served'][i] = 0.0
+                else:
+                    ph['time_since_served'][i] += self.decision_interval
 
         # =====================================================
         # 5. Simulate Main Green Phase (minimum green time)
@@ -717,6 +794,27 @@ class SumoMultiAgentEnv(ParallelEnv):
 
     def action_space(self, agent):
         return self.action_spaces[agent]
+
+    def action_mask_matrix(self):
+        """(n_agents, n_actions) boolean: which actions each junction really has.
+
+        In "phase" mode the action space is sized to the largest junction (4
+        green phases) while some junctions have only 3, so the last action is
+        invalid there. The mask is a fixed property of the junction, not of the
+        traffic state, which is why it is handed to the model once and baked in
+        as a buffer rather than carried through the rollout: masked logits make
+        an invalid action unsamplable, so nothing downstream - log-probs,
+        entropy, argmax, the mixer - ever sees one.
+
+        Rows follow self.possible_agents order, the same order the agent-id
+        one-hot uses.
+        """
+        n_actions = self.action_spaces[self.possible_agents[0]].n
+        mask = np.zeros((len(self.possible_agents), n_actions), dtype=bool)
+        for i, agent in enumerate(self.possible_agents):
+            valid = n_actions if self.action_mode == "cyclic" else self.n_green_phases[agent]
+            mask[i, :valid] = True
+        return mask
 
     def render(self):
         pass

@@ -68,6 +68,19 @@ def make_mappo_predict_fn(actor_path, eval_env, device):
     n_agents = len(agents)
     # handles both the shared and the per-intersection (independent) layouts
     actor = load_actor(actor_path, eval_env.max_obs_dim, n_agents, device=device)
+    # Junctions differ in how many green phases they have, so the surplus
+    # actions at the smaller ones must be masked here too - not only during
+    # training - or a deterministic argmax can pick a phase that junction does
+    # not have. In cyclic mode the mask is all-ones and changes nothing.
+    expected = eval_env.action_spaces[agents[0]].n
+    got = getattr(actor, "act_dim", None) or actor.out_dim
+    if got != expected:
+        raise SystemExit(
+            f"{actor_path} has {got} actions but the env's action_mode="
+            f"{eval_env.action_mode!r} needs {expected}. A checkpoint can only "
+            f"be evaluated in the action space it was trained in.")
+    actor.set_action_mask(eval_env.action_mask_matrix())
+    actor = actor.to(device)
     agent_ids = agent_onehot_matrix(n_agents, device=device)
 
     def predict_fn(obs_dict):
@@ -103,17 +116,37 @@ def make_sb3_predict_fn(model_path, algo, eval_env):
     return predict_fn
 
 
+def _to_action(eval_env, info, target_idx):
+    """Express "show green phase target_idx next" in whichever action space the
+    env is running.
+
+    Every non-RL controller below decides on a target phase and then calls this,
+    so the same controller code runs under both action spaces and the cyclic
+    versus acyclic comparison is a comparison of the action space rather than of
+    two separate implementations. Under "cyclic" a controller can only extend or
+    step to the next phase, so a target further round the cycle becomes "advance
+    towards it"; under "phase" it is shown directly.
+    """
+    cur = info['current_green_idx']
+    if eval_env.action_mode == "cyclic":
+        return 0 if target_idx == cur else 1
+    return target_idx
+
+
 def make_fixed_time_predict_fn(eval_env):
-    """No RL, action 0 everywhere = "extend current green". The env's max_green
-    safety net still forces a switch at 60s, so this is effectively a 60s
-    fixed-cycle controller."""
+    """No RL, hold the current green. The env's max_green safety net still
+    forces a switch at 60s, so this is effectively a 60s fixed-cycle
+    controller."""
     agents = eval_env.possible_agents
-    return lambda obs_dict: {a: 0 for a in agents}
+    return lambda obs_dict: {
+        a: _to_action(eval_env, eval_env.tls_phases[a],
+                      eval_env.tls_phases[a]['current_green_idx'])
+        for a in agents}
 
 
 def make_always_switch_predict_fn(eval_env):
-    """No RL, action 1 everywhere = advance a phase at every decision point,
-    i.e. a fixed 15s (decision_interval) cycle.
+    """No RL, advance a phase at every decision point, i.e. a fixed 15s
+    (decision_interval) cycle.
 
     This is not a strawman - it is the control condition. A trained A2C policy
     was measured emitting action 1 on 100% of decisions with 0% sensitivity to
@@ -121,7 +154,16 @@ def make_always_switch_predict_fn(eval_env):
     Any learned policy that cannot beat this row has not learned to use traffic
     state, however good its reward looks."""
     agents = eval_env.possible_agents
-    return lambda obs_dict: {a: 1 for a in agents}
+
+    def predict(obs_dict):
+        actions = {}
+        for a in agents:
+            info = eval_env.tls_phases[a]
+            nxt = (info['current_green_idx'] + 1) % len(info['green_indices'])
+            actions[a] = _to_action(eval_env, info, nxt)
+        return actions
+
+    return predict
 
 
 # ---------------------------------------------------------------------------
@@ -171,12 +213,15 @@ def make_maxpressure_predict_fn(eval_env, t_min=10):
     measured in the field at 2 of these 10 junctions - the rest would have to be
     invented, and a baseline standing on invented numbers is worth nothing.
 
-    Cyclic because the action space is Discrete(2): a controller here may only
-    extend or advance to the NEXT green, it cannot jump straight to an arbitrary
-    phase. So it extends while the current phase is the arg-max, and otherwise
-    advances - walking round the cycle towards the arg-max phase. See
-    "Max-pressure signal control with cyclical phase structure", Transportation
-    Research Part C (2020), for this variant.
+    Max pressure is natively ACYCLIC - it shows whichever phase has the highest
+    pressure right now. Under action_mode="cyclic" the action space cannot
+    express that, so it degrades to the cyclic variant of "Max-pressure signal
+    control with cyclical phase structure", Transportation Research Part C
+    (2020): extend while the current phase is the arg-max, otherwise advance,
+    walking round the cycle towards it. Under action_mode="phase" it jumps
+    straight to the arg-max and is the published algorithm. The difference
+    between the two rows is therefore a measurement of what the action space
+    costs, and the "phase" row is the one comparable to the literature.
     """
     agents = eval_env.possible_agents
     phase_links = {a: eval_env.tls_phase_links[a] for a in agents}
@@ -192,12 +237,13 @@ def make_maxpressure_predict_fn(eval_env, t_min=10):
             info = eval_env.tls_phases[a]
             greens = info['green_indices']
             if info['time_since_last_change'] < t_min:
-                actions[a] = 0          # minimum green not served yet
+                actions[a] = _to_action(eval_env, info,
+                                        info['current_green_idx'])  # min green
                 continue
             pressures = [sum(count[i] - count[o] for i, o in phase_links[a][g])
                          for g in greens]
             best = max(range(len(greens)), key=lambda k: pressures[k])
-            actions[a] = 0 if best == info['current_green_idx'] else 1
+            actions[a] = _to_action(eval_env, info, best)
         return actions
 
     return predict
@@ -212,9 +258,12 @@ def make_sotl_predict_fn(eval_env, t_min=10, min_green_vehicle=1,
         the red approaches have backed up (> max_red_vehicle waiting), or
       * nobody at all is waiting on green while somebody is waiting on red.
 
-    A better fit to this action space than max-pressure: LibSignal's SOTL
-    advances with (current_phase + 1) % n_phases, which is exactly what action 1
-    already does here, so nothing about the method had to be adapted.
+    SOTL is cyclic BY DEFINITION - LibSignal advances it with
+    (current_phase + 1) % n_phases - so unlike max pressure it is unchanged
+    between the two action modes, and nothing about the method had to be
+    adapted to either. That makes it a useful control on the cyclic/acyclic
+    comparison: if every row moves when the action space changes, something
+    other than the action space moved too.
 
     Counts are HALTING vehicles (SUMO's getLastStepHaltingNumber), matching
     LibSignal's lane_waiting_count.
@@ -232,7 +281,7 @@ def make_sotl_predict_fn(eval_env, t_min=10, min_green_vehicle=1,
         for a in agents:
             info = eval_env.tls_phases[a]
             if info['time_since_last_change'] < t_min:
-                actions[a] = 0
+                actions[a] = _to_action(eval_env, info, info['current_green_idx'])
                 continue
             cur_green = info['green_indices'][info['current_green_idx']]
             green_lanes = {i for i, _ in phase_links[a][cur_green]}
@@ -240,7 +289,9 @@ def make_sotl_predict_fn(eval_env, t_min=10, min_green_vehicle=1,
             n_red = sum(wait[ln] for ln in in_lanes[a]) - n_green
             switch = ((n_green <= min_green_vehicle and n_red > max_red_vehicle)
                       or (n_green == 0 and n_red > 0))
-            actions[a] = 1 if switch else 0
+            cur_idx = info['current_green_idx']
+            nxt = (cur_idx + 1) % len(info['green_indices'])
+            actions[a] = _to_action(eval_env, info, nxt if switch else cur_idx)
         return actions
 
     return predict

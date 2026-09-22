@@ -97,7 +97,7 @@ def vec_step(envs, actions_per_env, executor):
 
 
 def make_envs(num_envs, net_file, route_file, sim_max_time, reward_mode, reward_alpha, base_seed, use_gui=False,
-              reward_profile="v1", reward_w_stops=None):
+              reward_profile="v1", reward_w_stops=None, action_mode="cyclic"):
     envs = []
     for i in range(num_envs):
         envs.append(env_creator({
@@ -108,6 +108,7 @@ def make_envs(num_envs, net_file, route_file, sim_max_time, reward_mode, reward_
             "reward_alpha": reward_alpha,
             "reward_profile": reward_profile,
             "reward_w_stops": reward_w_stops,
+            "action_mode": action_mode,
             "seed": base_seed + i,
             "use_gui": use_gui and i == 0,  # only show GUI for the first instance if requested
         }))
@@ -162,6 +163,13 @@ def main():
                              "network seeing ~1/N of the experience.")
     parser.add_argument("--reward-mode", type=str, default="local", choices=["local", "team", "mixed"])
     parser.add_argument("--reward-alpha", type=float, default=0.5)
+    parser.add_argument("--action-mode", type=str, default="cyclic",
+                        choices=["cyclic", "phase"],
+                        help="cyclic: Discrete(2), extend or advance to the next green. "
+                             "phase: Discrete(max green phases), the action IS the phase "
+                             "to show, so an empty approach can be skipped. Unlike "
+                             "--reward-profile this changes the network's output size, so "
+                             "a checkpoint only loads in the mode it was trained in.")
     parser.add_argument("--reward-profile", type=str, default="v1",
                         choices=sorted(REWARD_PROFILES),
                         help="Reward weight set for TRAINING. v1 is what every model up to "
@@ -217,6 +225,7 @@ def main():
         log_path = os.path.join(log_dir, f"train_log_{n}.csv")
 
     print(f"\n>> Starting Training: MAPPO (CTDE - centralized critic, decentralized actor)")
+    print(f"Action mode: {args.action_mode}")
     print(f"Reward profile: {args.reward_profile}"
           + (f" (stop weight overridden to {args.reward_w_stops})" if args.reward_w_stops is not None else "")
           + "  [eval always scored on v1]")
@@ -225,9 +234,13 @@ def main():
 
     envs = make_envs(args.num_envs, net_file, route_file, sim_max_time,
                       args.reward_mode, args.reward_alpha, base_seed=args.seed, use_gui=args.gui,
-                      reward_profile=args.reward_profile, reward_w_stops=args.reward_w_stops)
+                      reward_profile=args.reward_profile, reward_w_stops=args.reward_w_stops,
+                      action_mode=args.action_mode)
     eval_env = env_creator({
         "net_file": net_file, "route_file": route_file, "sim_max_time": sim_max_time,
+        # The action space, unlike the reward weights, MUST match training -
+        # the actor's output layer is sized to it.
+        "action_mode": args.action_mode,
         "reward_mode": "local",  # always score eval on the raw local reward, regardless of training reward_mode,
                                   # so runs with different --reward-mode remain comparable on the same yardstick
         # Same argument for the weights: eval stays on profile v1 (the default)
@@ -243,7 +256,11 @@ def main():
     state_dim = envs[0].state_space.shape[0]
 
     device = torch.device(args.device)
-    actor = make_actor(args.actor_mode, obs_dim, n_agents).to(device)
+    act_dim = envs[0].action_spaces[agents[0]].n
+    actor = make_actor(args.actor_mode, obs_dim, n_agents, act_dim=act_dim).to(device)
+    # 3-phase junctions cannot use the 4th action; mask it so it is never
+    # sampled and never enters a log-prob or the entropy term.
+    actor.set_action_mask(envs[0].action_mask_matrix())
     critic = CentralizedCritic(state_dim, n_agents).to(device)
     optimizer = torch.optim.Adam(list(actor.parameters()) + list(critic.parameters()), lr=args.lr)
 

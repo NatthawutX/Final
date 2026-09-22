@@ -104,7 +104,16 @@ def run_eval_episode(eval_env, qnet, agent_ids, agents, device, route_idx, seed)
         with torch.no_grad():
             greedy = qnet.greedy(obs_t, agent_ids).cpu().numpy()
         actions = {agents[j]: int(greedy[j]) for j in range(len(agents))}
-        n_switch += int(greedy.sum())
+        # "switch" is action 1 only in the cyclic action space; under phase
+        # selection it is any action other than the phase already showing.
+        # Summing raw action indices there would count a jump to phase 3 as
+        # three switches and make the collapse detector meaningless.
+        if eval_env.action_mode == "cyclic":
+            n_switch += int(greedy.sum())
+        else:
+            n_switch += sum(
+                int(greedy[j]) != eval_env.tls_phases[agents[j]]['current_green_idx']
+                for j in range(len(agents)))
         n_act += len(agents)
         obs_dict, rewards, terms, truncs, infos = eval_env.step(actions)
         total += float(np.mean(list(rewards.values())))
@@ -136,6 +145,13 @@ def main():
     parser.add_argument("--train-freq", type=int, default=2, help="Gradient step every N vec-steps")
     parser.add_argument("--target-update", type=int, default=200, help="Hard target sync every N gradient steps")
     parser.add_argument("--learning-starts", type=int, default=2000, help="Transitions collected before training")
+    parser.add_argument("--action-mode", type=str, default="cyclic",
+                        choices=["cyclic", "phase"],
+                        help="cyclic: Discrete(2), extend or advance to the next green. "
+                             "phase: Discrete(max green phases), the action IS the phase "
+                             "to show, so an empty approach can be skipped. Unlike "
+                             "--reward-profile this changes the network's output size, so "
+                             "a checkpoint only loads in the mode it was trained in.")
     parser.add_argument("--eps-start", type=float, default=1.0)
     parser.add_argument("--eps-end", type=float, default=0.05)
     parser.add_argument("--exploration-frac", type=float, default=0.3)
@@ -182,9 +198,12 @@ def main():
     # network and the mixer has to work out who earned it.
     envs = make_envs(args.num_envs, net_file, route_file, sim_max_time,
                      reward_mode="team", reward_alpha=0.5,
-                     base_seed=args.seed, use_gui=args.gui)
+                     base_seed=args.seed, use_gui=args.gui,
+                     action_mode=args.action_mode)
     eval_env = env_creator({
         "net_file": net_file, "route_file": route_file, "sim_max_time": sim_max_time,
+        # must match training: the Q-network's output layer is sized to it
+        "action_mode": args.action_mode,
         "reward_mode": "local",   # scored on the same yardstick as every other family
         "seed": args.seed + 9999,
     })
@@ -195,7 +214,12 @@ def main():
     state_dim = envs[0].state_space.shape[0]
     device = torch.device(args.device)
 
-    qnet = AgentQNetworks(obs_dim, n_agents).to(device)
+    n_actions = envs[0].action_spaces[agents[0]].n
+    qnet = AgentQNetworks(obs_dim, n_agents, n_actions=n_actions).to(device)
+    qnet.set_action_mask(envs[0].action_mask_matrix())
+    # actions a junction does not have, per agent, for masked exploration below
+    n_valid = np.array([envs[0].n_green_phases[a] if args.action_mode == "phase"
+                        else 2 for a in agents])
     mixer = make_mixer(args.mixer, n_agents, state_dim).to(device)
     qnet_target = copy.deepcopy(qnet).eval()
     mixer_target = copy.deepcopy(mixer).eval()
@@ -262,7 +286,12 @@ def main():
             # exploration scheme: exploring the joint action space uniformly
             # would need 2^10 samples to cover it once.
             explore = rng.random((args.num_envs, n_agents)) < eps
-            actions_np = np.where(explore, rng.integers(0, 2, size=greedy.shape), greedy)
+            # Exploration must respect the mask too: a uniform draw over the
+            # full action space would hand a 3-phase junction an action it does
+            # not have, which the env would silently fold back onto a real phase
+            # and so bias exploration towards that one.
+            random_a = rng.integers(0, np.broadcast_to(n_valid, greedy.shape))
+            actions_np = np.where(explore, random_a, greedy)
 
             actions_per_env = [{agents[j]: int(actions_np[i, j]) for j in range(n_agents)}
                                for i in range(args.num_envs)]
