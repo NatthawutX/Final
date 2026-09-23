@@ -73,7 +73,7 @@ def make_mappo_predict_fn(actor_path, eval_env, device):
     # training - or a deterministic argmax can pick a phase that junction does
     # not have. In cyclic mode the mask is all-ones and changes nothing.
     expected = eval_env.action_spaces[agents[0]].n
-    got = getattr(actor, "act_dim", None) or actor.out_dim
+    got = getattr(actor, "act_dim", None) or getattr(actor, "out_dim", None)
     if got != expected:
         raise SystemExit(
             f"{actor_path} has {got} actions but the env's action_mode="

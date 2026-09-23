@@ -107,6 +107,7 @@ class Actor(_ActionMaskMixin, _PolicyBase):
     def __init__(self, obs_dim, n_agents, act_dim=2, hidden_sizes=(128, 128), use_agent_id=True):
         super().__init__()
         self.use_agent_id = use_agent_id
+        self.act_dim = act_dim
         in_dim = obs_dim + (n_agents if use_agent_id else 0)
         self.body = _mlp(in_dim, hidden_sizes, act_dim)
 

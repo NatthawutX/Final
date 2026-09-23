@@ -168,8 +168,16 @@ def build_method_registry(device, n_actions=None):
     for algo, label in [("PPO", "IPPO"), ("A2C", "IA2C"),
                         ("DQN", "IDQN"), ("QRDQN", "IQRDQN")]:
         path = resolve_sb3_path(algo)
-        if path:
-            registry[label] = (lambda p, a: (lambda env: make_sb3_predict_fn(p, a, env)))(path, algo)
+        if not path:
+            continue
+        # train_sb3.py builds its env through SuperSuit and has no
+        # --action-mode, so every SB3 model is Discrete(2). Read as phase
+        # indices it could only ever select phases 0 and 1 - a silently
+        # crippled controller rather than a comparison.
+        if n_actions is not None and n_actions != 2:
+            skipped.append((label, 2))
+            continue
+        registry[label] = (lambda p, a: (lambda env: make_sb3_predict_fn(p, a, env)))(path, algo)
 
     import glob
     for d in sorted(glob.glob("models_mappo/*")):
