@@ -105,10 +105,10 @@ def main():
     for ax in axes[:, 0]:
         ax.set_ylabel("held-out eval score  (higher is better)")
 
-    handles = [plt.Line2D([], [], color=PHASE, lw=1.6, label="phase selection  (action = which green phase)"),
-               plt.Line2D([], [], color=CYCLIC, lw=1.6, label="cyclic  (extend / advance to next phase)"),
+    handles = [plt.Line2D([], [], color=PHASE, lw=1.6, label="phase selection"),
+               plt.Line2D([], [], color=CYCLIC, lw=1.6, label="cyclic (extend / advance)"),
                plt.Line2D([], [], color=INK2, lw=0, marker="o", ms=6, mec=SURFACE,
-                          label="best eval = the checkpoint deployed and reported")]
+                          label="best eval = checkpoint deployed and reported")]
     if any(r[3] is None for r in rows):
         handles.insert(1, plt.Line2D([], [], color=PHASE, lw=0.9, alpha=0.45,
                                      label="phase, other training seeds"))
