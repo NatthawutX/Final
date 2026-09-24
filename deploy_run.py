@@ -32,6 +32,7 @@ def main():
     p.add_argument("--no-dashboard", action="store_true")
     p.add_argument("--dashboard-port", type=int, default=8080)
     p.add_argument("--summary-out", default=None)
+    p.add_argument("--tripinfo-out", default=None)
     p.add_argument("--timeout", type=float, default=2.0)
     p.add_argument("--kill", default="",
                    help="comma-separated junctions to start WITHOUT, so the bridge "
@@ -66,6 +67,8 @@ def main():
         bridge_cmd.append("--no-dashboard")
     if args.summary_out:
         bridge_cmd += ["--summary-out", args.summary_out]
+    if args.tripinfo_out:
+        bridge_cmd += ["--tripinfo-out", args.tripinfo_out]
 
     print(f">> bridge: {len(agents)}/{len(topo['nodes'])} controllers will be started")
     if skip:

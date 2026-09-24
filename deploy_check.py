@@ -63,20 +63,31 @@ def main():
 
     import sumo_env
 
+    action_mode = topo.get("action_mode", "cyclic")
     env = env_creator({"net_file": topo["net_file"],
                        "route_file": "routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml",
-                       "sim_max_time": 3600})
+                       "sim_max_time": 3600,
+                       "action_mode": action_mode})
     agents = list(env.possible_agents)
     assert proto.MAX_GREEN == float(env.max_green), \
         f"MAX_GREEN drift: protocol {proto.MAX_GREEN} vs env {env.max_green}"
     assert proto.NEIGHBOR_FEATURES == sumo_env.NEIGHBOR_FEATURES
 
     # the standalone controllers, one file each - what the field would run
-    ctrls = {t: SingleIntersectionController(topo["nodes"][t]["model"], topo["obs_dim"])
+    ctrls = {t: SingleIntersectionController(topo["nodes"][t]["model"], topo["obs_dim"],
+                                             n_green=topo["nodes"][t]["n_green"],
+                                             action_mode=action_mode)
              for t in agents}
-    # the full model, for cross-checking only
-    full = load_actor("models_mappo/MAPPO_independent/best_actor.pt",
-                      topo["obs_dim"], len(agents), device=torch.device("cpu"))
+    # The full model of the SAME run the topology was built from. This used to
+    # be hardcoded to MAPPO_independent, so checking any other deployment
+    # compared its files against the wrong model.
+    full_path = topo.get("full_model")
+    if not full_path:
+        raise SystemExit("topology has no full_model - rebuild it with deploy_topology.py")
+    full = load_actor(full_path, topo["obs_dim"], len(agents), device=torch.device("cpu"))
+    full.set_action_mask(env.action_mask_matrix())
+    print(f">> checking {topo['nodes'][agents[0]]['model'].rsplit('/', 2)[0]} "
+          f"against {full_path}, action_mode={action_mode}")
     onehot = agent_onehot_matrix(len(agents))
 
     obs_dict, _ = env.reset(seed=args.seed, options={"route_idx": args.route_idx})

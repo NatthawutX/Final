@@ -12,11 +12,13 @@ policy asks for. sumo_env already implements the 10s minimum green and the 60s
 forced switch, so those hold here unchanged: a controller that goes mad cannot
 produce a two-second green.
 
-Fallback: if a controller does not answer within the timeout, this sends action
-0 (extend) on its behalf. With the 60s forced switch that IS the fixed-time
-controller - the same `Fixed-time (60s)` row measured across 8 seeds in
-results_metrics.csv. So the degraded mode is not a guess; its cost is already
-published.
+Fallback: if a controller does not answer within the timeout, this sends "hold
+the current green" on its behalf - action 0 in the cyclic action space, the
+index of the phase already showing under phase selection (deploy_protocol.
+hold_action). With the 60s forced switch that IS the fixed-time controller - the
+same `Fixed-time` row measured across 8 seeds in results_metrics.csv (cyclic)
+or results_phase.csv (phase). So the degraded mode is not a guess; its cost is
+already published.
 
 Mode A (default) is synchronous: the simulation does not advance until every
 controller has answered or timed out. That keeps a run reproducible and
@@ -71,7 +73,9 @@ class Bridge:
         self.args = args
         self.links = {}                    # tls -> AgentLink
         self.lock = threading.Lock()
+        self.action_mode = topo.get("action_mode", "cyclic")
         self.state = {
+            "action_mode": self.action_mode,
             "running": False, "step": 0, "sim_time": 0.0,
             "scenario": SCENARIOS[args.route_idx], "seed": args.seed,
             "connected": 0, "expected": len(topo["nodes"]),
@@ -93,7 +97,7 @@ class Bridge:
         reference line on the dashboard is the same number the thesis reports
         - and it is a real measurement of the fallback this bridge uses when a
         controller dies, not an illustration."""
-        path = "results_metrics.csv"
+        path = "results_phase.csv" if self.action_mode == "phase" else "results_metrics.csv"
         if not os.path.exists(path):
             return None
         want = (SCENARIOS[self.args.route_idx], str(self.args.seed))
@@ -225,22 +229,32 @@ class Bridge:
 
         for t in agents:
             if t not in actions:
-                # Fallback: extend green. With the 60s forced switch this is
-                # exactly the measured Fixed-time controller.
-                actions[t] = proto.ACTION_EXTEND
+                # Fallback: hold the current green. With the 60s forced switch
+                # this is exactly the measured Fixed-time controller. Under
+                # phase selection "hold" is the current phase's index, NOT 0 -
+                # 0 would make a dead junction jump to phase 0 every step.
+                phase_now = self.pending_obs[t][1]
+                actions[t] = proto.hold_action(self.action_mode, phase_now)
                 node = self.state["nodes"][t]
-                node.update(status="dead", action=proto.ACTION_EXTEND,
+                node.update(status="dead", action=actions[t],
                             fallbacks=node["fallbacks"] + 1, neighbor_status={})
         return actions
 
     def run(self):
         topo = self.topo
-        env = env_creator({
+        env_cfg = {
             "net_file": topo["net_file"],
             "route_file": "routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml",
             "sim_max_time": self.args.sim_time,
             "use_gui": self.args.gui,
-        })
+            # the action space the controllers were trained in
+            "action_mode": self.action_mode,
+        }
+        if self.args.tripinfo_out:
+            # per-vehicle trip records, so a distributed run can be scored with
+            # exactly the same traffic metrics as evaluate_metrics.py
+            env_cfg["tripinfo_file"] = self.args.tripinfo_out
+        env = env_creator(env_cfg)
         agents = list(env.possible_agents)
 
         obs_dict, _ = env.reset(seed=self.args.seed,
@@ -353,9 +367,12 @@ def main():
     p.add_argument("--dashboard-port", type=int, default=8080)
     p.add_argument("--no-dashboard", action="store_true")
     p.add_argument("--summary-out", default=None)
+    p.add_argument("--tripinfo-out", default=None,
+                   help="write SUMO tripinfo for the episode, for traffic metrics")
     args = p.parse_args()
 
     topo = load(args.topology)
+    print(f">> action_mode={topo.get('action_mode', 'cyclic')}")
     bridge = Bridge(topo, args)
     bridge.serve()
 

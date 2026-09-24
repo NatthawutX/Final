@@ -17,8 +17,12 @@ lanes sorted by id, and slot i of the observation means "that specific lane".
 Regenerating this file against a different network, or with a different sort,
 silently permutes every policy's inputs.
 
-    python deploy_topology.py                       # writes deploy_topology.json
-    python deploy_topology.py --run-name VDN        # point at a different family
+    python deploy_topology.py                                   # writes deploy_topology.json
+    python deploy_topology.py --run-name QMIX_phase             # any family, either action space
+
+The action space is read off the per-intersection files and recorded here, so
+the bridge runs the simulation in the space the controllers were trained for
+and a dead controller falls back to "hold the current green" in that space.
 """
 import argparse
 import json
@@ -26,7 +30,9 @@ import os
 
 import sumolib
 
+from deploy_single_agent import FAMILIES, action_mode_for, file_act_dim
 from sumo_env import env_creator
+import torch
 
 DEFAULT_OUT = "deploy_topology.json"
 BRIDGE_PORT = 6000
@@ -59,9 +65,17 @@ def junction_coord(net, tls_id, lanes):
         return 0.0, 0.0
 
 
-def build(model_dir, net_file, route_file, bridge_host="127.0.0.1"):
+def build(model_dir, net_file, route_file, bridge_host="127.0.0.1", full_model=None):
+    first = next((os.path.join(model_dir, f) for f in sorted(os.listdir(model_dir))
+                  if f.startswith("actor_")), None) if os.path.isdir(model_dir) else None
+    if first is None:
+        raise SystemExit(f"no per-intersection actors in {model_dir}")
+    act_dim = file_act_dim(torch.load(first, map_location="cpu"))
+
     env = env_creator({"net_file": net_file, "route_file": route_file,
-                       "sim_max_time": 3600})
+                       "sim_max_time": 3600,
+                       "action_mode": "cyclic" if act_dim == 2 else "phase"})
+    action_mode = action_mode_for(act_dim, env.max_green_phases)
     agents = list(env.possible_agents)
 
     # Real junction coordinates, so the monitoring view is a map of the actual
@@ -88,6 +102,13 @@ def build(model_dir, net_file, route_file, bridge_host="127.0.0.1"):
 
     topo = {
         "net_file": net_file,
+        # which action space the controllers were trained in; the bridge builds
+        # its env with it and chooses its fallback by it
+        "action_mode": action_mode,
+        "act_dim": act_dim,
+        # the full multi-agent checkpoint these files were exported from, for
+        # deploy_check.py to cross-check against - the same run, not a fixed one
+        "full_model": full_model.replace("\\", "/") if full_model else None,
         "max_own_lanes": env.max_own_lanes,
         "max_neighbors": env.max_neighbors,
         "obs_dim": env.max_obs_dim,
@@ -115,7 +136,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--run-name", default="MAPPO_independent",
                    help="which trained run's per-intersection actors to deploy")
-    p.add_argument("--family", default="models_mappo", choices=["models_mappo", "models_vdn"])
+    p.add_argument("--family", default=None, choices=list(FAMILIES),
+                   help="default: whichever family holds --run-name")
     p.add_argument("--checkpoint", default="per_agent", choices=["per_agent", "per_agent_final"],
                    help="per_agent mirrors the BEST checkpoint - the one every "
                         "reported number refers to. per_agent_final is the last "
@@ -126,13 +148,26 @@ def main():
     p.add_argument("--out", default=DEFAULT_OUT)
     args = p.parse_args()
 
-    model_dir = os.path.join(args.family, args.run_name, args.checkpoint)
-    topo = build(model_dir, args.net_file, args.route_file)
+    family = args.family
+    if family is None:
+        found = [f for f in FAMILIES if os.path.isdir(os.path.join(f, args.run_name))]
+        if len(found) != 1:
+            raise SystemExit(f"--run-name {args.run_name!r} found in {found or 'no family'}; "
+                             f"pass --family")
+        family = found[0]
+    run_dir = os.path.join(family, args.run_name)
+    model_dir = os.path.join(run_dir, args.checkpoint)
+    # per_agent mirrors best_actor.pt; per_agent_final mirrors the final weights
+    final_name = "qnet_final.pt" if family == "models_vdn" else "mappo_actor_final.pt"
+    full_model = os.path.join(run_dir, "best_actor.pt" if args.checkpoint == "per_agent"
+                              else final_name)
+    topo = build(model_dir, args.net_file, args.route_file, full_model=full_model)
 
     with open(args.out, "w") as f:
         json.dump(topo, f, indent=2)
 
-    print(f">> {args.out}: {len(topo['nodes'])} intersections, obs_dim {topo['obs_dim']}")
+    print(f">> {args.out}: {len(topo['nodes'])} intersections, obs_dim {topo['obs_dim']}, "
+          f"action_mode={topo['action_mode']} ({topo['act_dim']} outputs)")
     print(f">> models from {model_dir}")
     for tls, n in topo["nodes"].items():
         print(f"   {tls:<12} {n['n_lanes']} lanes, {n['n_green']} green phases, "

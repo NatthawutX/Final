@@ -105,6 +105,13 @@ PAGE = """<!doctype html>
 <script>
 let topo = null;
 
+// Mirrors deploy_protocol.describe_action. Under phase selection the action is
+// a phase index, so reading 0 as "extend" and 1 as "switch" would be wrong.
+function describeAction(mode, a, phase){
+  if(a===null || a===undefined) return '-';
+  if(mode !== 'phase') return a===1 ? 'switch' : 'extend';
+  return a===phase ? 'hold' : '&rarr; phase ' + a;
+}
 async function tick(){
   if(!topo){ topo = await (await fetch('/api/topology')).json(); }
   const s = await (await fetch('/api/state')).json();
@@ -156,7 +163,7 @@ async function tick(){
       <td class="mono"><span class="dot s-${n.status}"></span>${id}</td>
       <td class="mono">${n.phase ?? '-'}</td>
       <td class="mono">${n.total_queue ?? '-'}</td>
-      <td class="mono">${n.action===1?'switch':n.action===0?'extend':'-'}</td>
+      <td class="mono">${describeAction(s.action_mode, n.action, n.phase)}</td>
       <td>${nbTxt}</td>
       <td class="mono">${n.decide_ms!=null?n.decide_ms.toFixed(1):'-'}</td>
       <td class="mono">${n.fallbacks||0}</td>

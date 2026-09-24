@@ -35,8 +35,32 @@ QUEUE_NORM = 20.0        # vehicles per lane that count as "full"
 MAX_GREEN = 60.0         # seconds, the forced-switch cap used to scale time
 NEIGHBOR_FEATURES = 3    # [avg queue, phase, time since change]
 
+# Cyclic action space only. Under phase selection the action is a phase index,
+# so "0" means "show phase 0", not "extend" - use hold_action() for anything
+# that has to mean "keep the current green" in either space.
 ACTION_EXTEND = 0
 ACTION_SWITCH = 1
+
+
+def hold_action(action_mode, phase_idx):
+    """The action that keeps the current green, in either action space.
+
+    This is the fallback a cabinet uses when its controller goes silent. In
+    the cyclic space it is 0; under phase selection it is the index of the
+    phase already showing. Sending 0 there instead would make a dead junction
+    jump to phase 0 every step - not a fixed-time controller at all, and not
+    the degraded mode whose cost is measured in the results.
+    """
+    return ACTION_EXTEND if action_mode == "cyclic" else int(phase_idx)
+
+
+def describe_action(action_mode, action, phase_idx):
+    """Human-readable form for logs and the monitoring view."""
+    if action is None:
+        return "-"
+    if action_mode == "cyclic":
+        return "switch" if action == ACTION_SWITCH else "extend"
+    return "hold" if int(action) == int(phase_idx) else f"-> phase {int(action)}"
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +127,8 @@ def observe_msg(step, tls, queues, phase_idx, n_green, time_since, sim_time):
 
 
 def action_msg(step, tls, action, neighbor_status=None, decide_ms=None):
-    """agent -> bridge. The entire control authority of the policy: 0 or 1.
+    """agent -> bridge. The entire control authority of the policy: one integer,
+    0/1 in the cyclic action space or a green-phase index under phase selection.
 
     neighbor_status rides along purely so the monitoring view can show which
     controllers are flying blind. It is telemetry, not part of any decision -

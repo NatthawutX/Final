@@ -119,7 +119,11 @@ def main():
     node = topo["nodes"][args.tls]
     max_own, max_nbr = topo["max_own_lanes"], topo["max_neighbors"]
 
-    ctrl = SingleIntersectionController(node["model"], topo["obs_dim"])
+    action_mode = topo.get("action_mode", "cyclic")
+    # n_green is this junction's own signal-program size - local configuration,
+    # needed so a 3-phase junction can never select a 4th phase
+    ctrl = SingleIntersectionController(node["model"], topo["obs_dim"],
+                                        n_green=node["n_green"], action_mode=action_mode)
     n_params = sum(p_.numel() for p_ in ctrl.net.parameters())
     size_kb = os.path.getsize(node["model"]) / 1024.0
 
@@ -134,6 +138,7 @@ def main():
     print(f">> {args.tls}: pid {os.getpid()}, model {os.path.basename(node['model'])} "
           f"({size_kb:.0f} KB, {n_params:,} params)")
     print(f">> {node['n_lanes']} lanes, {node['n_green']} green phases, "
+          f"action_mode={action_mode}, "
           f"neighbours {node['neighbors'] or '(none - fully standalone)'}")
     if args.drop_rate or args.latency_ms:
         print(f">> degraded link: drop {args.drop_rate:.0%}, latency {args.latency_ms:.0f} ms")
@@ -213,7 +218,8 @@ def main():
 
             if not args.quiet and decisions % 20 == 0:
                 degraded = [k for k, v in status.items() if v != "ok"]
-                print(f"   step {step:>4}  action {action}  queues {msg['queues']}"
+                shown = proto.describe_action(action_mode, action, msg["phase"])
+                print(f"   step {step:>4}  {shown:<12} queues {msg['queues']}"
                       + (f"  neighbours {degraded}" if degraded else ""))
     except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
         print(f">> {args.tls}: bridge closed the connection")
