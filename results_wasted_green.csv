@@ -1,0 +1,5 @@
+controller,action_mode,decisions,pct_green_empty,pct_green_empty_while_queued
+Always-switch,cyclic,7200,55.34722222222222,32.93055555555556
+MAPPO_independent,cyclic,7200,53.625,32.05555555555556
+MAPPO_independent_phase,phase,7200,43.75,17.305555555555557
+QMIX_phase,phase,7200,46.43055555555556,18.26388888888889
