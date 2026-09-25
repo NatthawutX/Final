@@ -173,6 +173,26 @@ CAR_SHARE_OF_OLD_COUNT = 3235 / 10371          # 0.3120
 # without it the "same" scenario would differ between training and evaluation.
 BACKGROUND_SAMPLE_SEED = 20260921
 
+# =====================================================
+# Demand-sensitivity scaling (--demand-scale), 1.0 = the surveyed demand.
+#
+# The cars-only counts understate the load motorcycles put on the road. A
+# motorcycle is worth some fraction of a car (its passenger-car equivalent,
+# PCE); with motorcycles at roughly 2.2x the number of cars in the earlier mixed
+# survey, the car-equivalent demand is about 1 + 2.2 * PCE times the cars-only
+# counts - 1.55x at PCE 0.25, 2.1x at PCE 0.5, and 3.2x (the old counts) at
+# PCE 1. The 2.2 compares two different surveys, so it is an approximation.
+#
+# Every demand source is scaled by the same factor - field counts, corridor
+# demand and the background sample - for the same reason the motorcycle
+# correction was applied to all three. The background draw uses the same RNG
+# sequence at every scale, so the vehicles kept at 1.0x are a subset of those
+# kept at 1.5x: a heavier scenario ADDS traffic to the lighter one rather than
+# being a different random scenario. At 1.0 the output is byte-identical to the
+# unscaled script; scaled files never overwrite the committed routes.
+# =====================================================
+DEMAND_SCALE = 1.0
+
 
 # =====================================================
 # Directional demand for the 6-intersection arterial corridor
@@ -237,6 +257,8 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
         for movement, vph in junction_data[scenario].items():
             if vph == 0:
                 continue
+            if DEMAND_SCALE != 1.0:
+                vph = int(round(vph * DEMAND_SCALE))
                 
             from_dir, to_dir = movement.split("->")
             
@@ -290,7 +312,7 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
         # Same motorcycle correction as the field counts - see
         # CAR_SHARE_OF_OLD_COUNT. CORRIDOR_DEMAND keeps its original numbers so
         # the commute pattern stays readable next to the old results.
-        vph = round(nominal_vph * CAR_SHARE_OF_OLD_COUNT)
+        vph = round(nominal_vph * CAR_SHARE_OF_OLD_COUNT * DEMAND_SCALE)
         if vph <= 0:
             continue
         from_edge, to_edge = CORRIDOR_ROUTE[direction]
@@ -364,7 +386,7 @@ def generate_flow_file(scenario, output_file, background_file="routes.rou.xml", 
                         # from before route repair existed, and is dropped.
                         if any(e in base_targets for e in base_edges):
                             bg_skipped += 1
-                        elif rng.random() >= CAR_SHARE_OF_OLD_COUNT:
+                        elif rng.random() >= min(1.0, CAR_SHARE_OF_OLD_COUNT * DEMAND_SCALE):
                             bg_dropped_mc += 1
                         else:
                             root.append(child)
@@ -500,20 +522,41 @@ def repair_routes(route_file, net_file="map.net.xml"):
 
 
 if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--demand-scale", type=float, default=1.0,
+                    help="multiply every demand source by this; see DEMAND_SCALE")
+    ap.add_argument("--suffix", default=None,
+                    help="output routes_<scenario><suffix>.rou.xml; defaults to "
+                         "_x<scale> whenever the scale is not 1")
+    cli = ap.parse_args()
+    DEMAND_SCALE = cli.demand_scale
+    suffix = cli.suffix if cli.suffix is not None else (
+        "" if DEMAND_SCALE == 1.0 else f"_x{DEMAND_SCALE:g}")
+    # The committed routes_<scenario>.rou.xml are what every reported result
+    # was trained and evaluated on. Scaled demand must never land on them.
+    if DEMAND_SCALE != 1.0 and suffix == "":
+        raise SystemExit("--demand-scale other than 1 needs a non-empty --suffix; "
+                         "it would otherwise overwrite the committed route files")
+    if CAR_SHARE_OF_OLD_COUNT * DEMAND_SCALE > 1.0:
+        print(f"!! background sample capped at 100%: {CAR_SHARE_OF_OLD_COUNT:.3f} x "
+              f"{DEMAND_SCALE:g} > 1, so background grows less than the other sources")
+
     print("=" * 50)
-    print("Route Generation from Real-World Turning Counts")
+    print("Route Generation from Real-World Turning Counts"
+          + (f"  -  demand x{DEMAND_SCALE:g}" if DEMAND_SCALE != 1.0 else ""))
     print("=" * 50)
-    
+
     # Print summary
     print_summary()
     print_survey_consistency()
-    
+
     # Generate route files for each scenario
     print("\n\nGenerating route files...")
     scenarios = ["morning", "midday", "evening"]
     unrepaired = []
     for scenario in scenarios:
-        output = f"routes_{scenario}.rou.xml"
+        output = f"routes_{scenario}{suffix}.rou.xml"
         generate_flow_file(scenario, output)
         if not repair_routes(output):
             unrepaired.append(output)

@@ -82,15 +82,28 @@ def run_episode(eval_env, predict_fn, route_idx, seed, tripinfo_path):
     return metrics
 
 
-def eval_method(predict_fn_factory, env_config, n_seeds, tripinfo_path):
-    """Returns {scenario_idx: [metrics_dict_per_seed, ...]}."""
+def eval_method(predict_fn_factory, env_config, n_seeds, tripinfo_path,
+                on_episode=None, skip=()):
+    """Returns {scenario_idx: [metrics_dict_per_seed, ...]}.
+
+    on_episode(scenario_idx, seed, metrics) is called as each episode finishes,
+    so the caller can write it out immediately; (scenario_idx, seed) pairs in
+    `skip` are not run at all (already on disk from an interrupted run).
+    """
     eval_env = env_creator(env_config)
     predict_fn = predict_fn_factory(eval_env)
     seeds = BASE_SEEDS[:n_seeds]
 
     out = {}
     for i in range(len(eval_env.route_files)):
-        out[i] = [run_episode(eval_env, predict_fn, i, s, tripinfo_path) for s in seeds]
+        out[i] = []
+        for s in seeds:
+            if (i, s) in skip:
+                continue
+            m = run_episode(eval_env, predict_fn, i, s, tripinfo_path)
+            out[i].append(m)
+            if on_episode is not None:
+                on_episode(i, s, m)
     eval_env.close()
     return out
 
@@ -213,25 +226,6 @@ def build_method_registry(device, n_actions=None):
     return registry
 
 
-def write_raw_csv(path, results):
-    """One row per (method, scenario, seed, metric).
-
-    Everything downstream - the significance tests and the thesis figures -
-    reads this file rather than re-running the simulation, so a plot and the
-    p-value printed next to it can never come from different runs.
-    """
-    import csv
-    with open(path, "w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["method", "scenario", "seed", "metric", "value"])
-        for method, per_scenario in results.items():
-            for si, per_seed in per_scenario.items():
-                for k, metrics in enumerate(per_seed):
-                    for metric_name, value in metrics.items():
-                        w.writerow([method, SCENARIO_NAMES[si], BASE_SEEDS[k],
-                                    metric_name, value])
-
-
 def print_table(metric_name, label, lower_is_better, results):
     print(f"\n### {label}  ({'lower' if lower_is_better else 'higher'} is better)")
     header = f"{'Method':<16}" + "".join(f"{s:>14}" for s in SCENARIO_NAMES) + f"{'overall':>14}"
@@ -266,7 +260,19 @@ def main():
     parser.add_argument("--csv-out", type=str, default="results_metrics.csv",
                         help="Raw per-episode metrics, read by analyze_results.py "
                              "for the significance tests and figures")
+    parser.add_argument("--route-file", type=str,
+                        default="routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml",
+                        help="The three scenario route files, in morning,midday,evening "
+                             "order - e.g. a demand-scaled set from generate_routes.py "
+                             "--demand-scale. Rows are still labelled by scenario name.")
+    parser.add_argument("--resume", action="store_true",
+                        help="Keep the rows already in --csv-out and run only the "
+                             "(method, scenario, seed) episodes that are missing. Without "
+                             "it the file is started afresh, as before.")
     args = parser.parse_args()
+    if len(args.route_file.split(",")) != len(SCENARIO_NAMES):
+        raise SystemExit(f"--route-file needs {len(SCENARIO_NAMES)} comma-separated files "
+                         f"({', '.join(SCENARIO_NAMES)})")
 
     n_seeds = min(args.n_seeds, len(BASE_SEEDS))
     os.makedirs(args.tripinfo_dir, exist_ok=True)
@@ -274,7 +280,7 @@ def main():
 
     env_config = {
         "net_file": "map.net.xml",
-        "route_file": "routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml",
+        "route_file": args.route_file,
         "sim_max_time": 3600,
         "action_mode": args.action_mode,
     }
@@ -298,10 +304,64 @@ def main():
     print(f">> Phase G evaluation: {len(registry)} methods x {len(SCENARIO_NAMES)} scenarios "
           f"x {n_seeds} seeds = {len(registry) * len(SCENARIO_NAMES) * n_seeds} episodes")
 
+    # Rows are written as each episode finishes, not once at the end: a
+    # crash two hours into a sweep used to lose every episode, because the
+    # whole CSV was only written after the last method. The row order is the
+    # same as before (method, scenario, seed, metric), so a run that is not
+    # interrupted produces the same file it always did.
+    import csv
+    done = set()
+    if args.csv_out and args.resume and os.path.exists(args.csv_out):
+        with open(args.csv_out, newline="") as f:
+            done = {(r["method"], r["scenario"], int(r["seed"])) for r in csv.DictReader(f)}
+        print(f">> --resume: {len(done)} episodes already in {args.csv_out}")
+    csv_file = None
+    if args.csv_out:
+        append = args.resume and os.path.exists(args.csv_out)
+        csv_file = open(args.csv_out, "a" if append else "w", newline="")
+        writer = csv.writer(csv_file)
+        if not append:
+            writer.writerow(["method", "scenario", "seed", "metric", "value"])
+            csv_file.flush()
+
     results = {}
-    for label, factory in registry.items():
-        print(f">> Evaluating {label}...")
-        results[label] = eval_method(factory, env_config, n_seeds, tripinfo_path)
+    seeds = BASE_SEEDS[:n_seeds]
+    try:
+        for label, factory in registry.items():
+            skip = {(i, s) for i, name in enumerate(SCENARIO_NAMES) for s in seeds
+                    if (label, name, s) in done}
+            if len(skip) == len(SCENARIO_NAMES) * len(seeds):
+                print(f">> {label}: all episodes already on disk, skipped")
+                continue
+            print(f">> Evaluating {label}..." + (f" ({len(skip)} episodes already on disk)" if skip else ""))
+
+            def write_episode(i, s, metrics, label=label):
+                if csv_file is None:
+                    return
+                for metric_name, value in metrics.items():
+                    writer.writerow([label, SCENARIO_NAMES[i], s, metric_name, value])
+                csv_file.flush()
+
+            results[label] = eval_method(factory, env_config, n_seeds, tripinfo_path,
+                                         on_episode=write_episode, skip=skip)
+    finally:
+        if csv_file is not None:
+            csv_file.close()
+
+    # The summary tables are printed from the CSV when there is one, so a
+    # resumed run reports every episode, not only the ones it just ran.
+    if args.csv_out:
+        results = {}
+        with open(args.csv_out, newline="") as f:
+            rows = list(csv.DictReader(f))
+        per = {}
+        for r in rows:
+            if r["method"] not in registry:
+                continue
+            key = (r["method"], SCENARIO_NAMES.index(r["scenario"]), int(r["seed"]))
+            per.setdefault(key, {})[r["metric"]] = float(r["value"])
+        for (m, i, s), metrics in sorted(per.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2])):
+            results.setdefault(m, {k: [] for k in range(len(SCENARIO_NAMES))})[i].append(metrics)
 
     print("\n" + "=" * 74)
     print("PHASE G: traffic-engineering metrics")
@@ -310,7 +370,6 @@ def main():
         print_table(metric_name, label, lower_is_better, results)
 
     if args.csv_out:
-        write_raw_csv(args.csv_out, results)
         print(f"\n>> Raw per-episode metrics written to {args.csv_out}")
         print(f">> Significance tests and figures: python analyze_results.py")
 

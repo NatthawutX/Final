@@ -161,6 +161,11 @@ def main():
     parser.add_argument("--patience", type=int, default=8)
     parser.add_argument("--run-name", type=str, default=None)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--route-file", type=str,
+                        default="routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml",
+                        help="Comma-separated scenario route files, e.g. a demand-scaled set "
+                             "from generate_routes.py --demand-scale. Training and the "
+                             "checkpoint-selecting eval both use them.")
     parser.add_argument("--gui", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--device", type=str, default="cpu")
@@ -171,7 +176,7 @@ def main():
     rng = np.random.default_rng(args.seed)
 
     net_file = "map.net.xml"
-    route_file = "routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml"
+    route_file = args.route_file
     sim_max_time = 3600
 
     run_name = args.run_name or args.mixer.upper()
