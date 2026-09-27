@@ -109,7 +109,7 @@ class SumoMultiAgentEnv(ParallelEnv):
                  reward_mode="local", reward_alpha=0.5,
                  max_neighbors=None, label=None, seed=None,
                  tripinfo_file=None, reward_profile="v1", reward_w_stops=None,
-                 action_mode="cyclic"):
+                 action_mode="cyclic", extra_sumo_args=None):
         super().__init__()
         self.net_file = net_file
 
@@ -152,6 +152,10 @@ class SumoMultiAgentEnv(ParallelEnv):
         self.route_files = route_file.split(',') if isinstance(route_file, str) else list(route_file)
 
         self.use_gui = use_gui
+        # Appended verbatim to the SUMO command line. Only the viewer uses it
+        # (GUI delay, view settings); empty by default, so every training and
+        # evaluation run starts SUMO with exactly the command it always had.
+        self.extra_sumo_args = list(extra_sumo_args or [])
         self.sim_max_time = sim_max_time
         self.render_mode = None
 
@@ -412,6 +416,7 @@ class SumoMultiAgentEnv(ParallelEnv):
             # BETTER than one that cleared everything. Survivorship bias.
             sumo_cmd += ["--tripinfo-output", self.tripinfo_file,
                          "--tripinfo-output.write-unfinished", "true"]
+        sumo_cmd += self.extra_sumo_args
 
         traci.start(sumo_cmd, label=self.label)
         self.conn = traci.getConnection(self.label)
