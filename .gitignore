@@ -31,3 +31,6 @@ train_logs/
 ablation_models/
 progress_presentation_short.pptx
 slides_backup_*/
+
+# Rendered comparison videos (render_comparison_video.py) - regenerate, do not commit
+videos/
