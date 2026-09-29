@@ -102,6 +102,9 @@ def main():
     p.add_argument("--n-seeds", type=int, default=8)
     p.add_argument("--only", default="", help="comma-separated conditions")
     p.add_argument("--csv-out", default="results_robustness.csv")
+    p.add_argument("--reference-csv", default=None,
+                   help="CSV holding the centralized rows all10/down10 must reproduce "
+                        "(default: results_phase.csv or results_metrics.csv by action space)")
     p.add_argument("--scratch", default="run_logs")
     args = p.parse_args()
 
@@ -114,7 +117,8 @@ def main():
     os.makedirs(args.scratch, exist_ok=True)
 
     # what the two validation conditions must reproduce
-    ref_csv = "results_phase.csv" if topo.get("action_mode") == "phase" else "results_metrics.csv"
+    ref_csv = args.reference_csv or (
+        "results_phase.csv" if topo.get("action_mode") == "phase" else "results_metrics.csv")
     run_name = os.path.basename(os.path.dirname(topo["full_model"])) if topo.get("full_model") else None
     ref_model = reference_rows(ref_csv, run_name) if run_name else {}
     ref_fixed = reference_rows(ref_csv, "Fixed-time")

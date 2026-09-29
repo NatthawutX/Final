@@ -77,9 +77,9 @@ def done_rows(path):
     return done
 
 
-def reported(method, scenario, seed):
+def reported(method, scenario, seed, path="results_phase.csv"):
     out = {}
-    with open("results_phase.csv", newline="") as f:
+    with open(path, newline="") as f:
         for r in csv.DictReader(f):
             if r["method"] == method and r["scenario"] == scenario and int(r["seed"]) == seed:
                 out[r["metric"]] = float(r["value"])
@@ -91,6 +91,9 @@ def main():
     p.add_argument("--n-seeds", type=int, default=8)
     p.add_argument("--models", default=",".join(MODELS))
     p.add_argument("--conditions", default=",".join(CONDITIONS))
+    p.add_argument("--csv-out", default=CSV_OUT)
+    p.add_argument("--reference-csv", default="results_phase.csv",
+                   help="where the clean condition's rows must be found, unchanged")
     args = p.parse_args()
     seeds = BASE_SEEDS[:args.n_seeds]
     os.makedirs("run_logs", exist_ok=True)
@@ -99,9 +102,9 @@ def main():
     env = env_creator({"net_file": "map.net.xml", "route_file": ROUTES,
                        "sim_max_time": 3600, "action_mode": "phase"})
     registry = build_method_registry(torch.device("cpu"), n_actions=4)
-    done = done_rows(CSV_OUT)
-    new_file = not os.path.exists(CSV_OUT)
-    out = open(CSV_OUT, "a", newline="")
+    done = done_rows(args.csv_out)
+    new_file = not os.path.exists(args.csv_out)
+    out = open(args.csv_out, "a", newline="")
     w = csv.writer(out)
     if new_file:
         w.writerow(["method", "scenario", "seed", "metric", "value"])
@@ -124,11 +127,11 @@ def main():
                 m = run_episode(env, predict_fn, si, s, tripinfo)
                 env.sensor_model = None
                 if cond == "clean":
-                    ref = reported(model, scen, s)
+                    ref = reported(model, scen, s, args.reference_csv)
                     gap = max(abs(m[k] - v) for k, v in ref.items() if k in m and v == v)
                     if gap != 0.0:
                         raise SystemExit(f"{label} {scen}/{s}: clean run differs from "
-                                         f"results_phase.csv (gap {gap}) - the hook changed something")
+                                         f"{args.reference_csv} (gap {gap}) - the hook changed something")
                 for k, v in m.items():
                     w.writerow([label, scen, s, k, v])
                 out.flush()
@@ -136,7 +139,7 @@ def main():
                       f"delay {m['network_total_delay'] / 3600:.1f} veh-h")
     out.close()
     env.close()
-    print(f">> {CSV_OUT}")
+    print(f">> {args.csv_out}")
 
 
 if __name__ == "__main__":

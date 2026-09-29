@@ -31,9 +31,9 @@ CSV_OUT = "results_junction.csv"
 WORK = "run_logs"
 
 
-def reported(method, scenario, seed):
+def reported(method, scenario, seed, path="results_phase.csv"):
     out = {}
-    with open("results_phase.csv", newline="") as f:
+    with open(path, newline="") as f:
         for r in csv.DictReader(f):
             if r["method"] == method and r["scenario"] == scenario and int(r["seed"]) == seed:
                 out[r["metric"]] = float(r["value"])
@@ -44,6 +44,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--n-seeds", type=int, default=8)
     p.add_argument("--methods", default=",".join(METHODS))
+    p.add_argument("--csv-out", default=CSV_OUT)
+    p.add_argument("--reference-csv", default="results_phase.csv",
+                   help="where each episode's network metrics must be found, unchanged")
     args = p.parse_args()
     seeds = BASE_SEEDS[:args.n_seeds]
     os.makedirs(WORK, exist_ok=True)
@@ -60,11 +63,11 @@ def main():
     registry = build_method_registry(torch.device("cpu"), n_actions=4)
 
     done = set()
-    if os.path.exists(CSV_OUT):
-        with open(CSV_OUT, newline="") as f:
+    if os.path.exists(args.csv_out):
+        with open(args.csv_out, newline="") as f:
             done = {(r["method"], r["scenario"], int(r["seed"])) for r in csv.DictReader(f)}
-    new_file = not os.path.exists(CSV_OUT)
-    out = open(CSV_OUT, "a", newline="")
+    new_file = not os.path.exists(args.csv_out)
+    out = open(args.csv_out, "a", newline="")
     w = csv.writer(out)
     if new_file:
         w.writerow(["method", "scenario", "seed", "tls", "metric", "value"])
@@ -79,10 +82,10 @@ def main():
                 if os.path.exists(edge_out):
                     os.remove(edge_out)
                 m = run_episode(env, predict_fn, si, s, os.path.join(WORK, "_junction_tripinfo.xml"))
-                ref = reported(method, scen, s)
+                ref = reported(method, scen, s, args.reference_csv)
                 gap = max(abs(m[k] - v) for k, v in ref.items() if k in m and v == v)
                 if gap != 0.0:
-                    raise SystemExit(f"{method} {scen}/{s}: differs from results_phase.csv "
+                    raise SystemExit(f"{method} {scen}/{s}: differs from {args.reference_csv} "
                                      f"(gap {gap}) - the edgeData output changed the simulation")
                 edges = {}
                 for el in ET.parse(edge_out).getroot().iter("edge"):
@@ -102,7 +105,7 @@ def main():
                 print(f"   {scen}/{s} ok")
     out.close()
     env.close()
-    print(f">> {CSV_OUT}")
+    print(f">> {args.csv_out}")
 
 
 if __name__ == "__main__":
