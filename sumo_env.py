@@ -156,6 +156,11 @@ class SumoMultiAgentEnv(ParallelEnv):
         # (GUI delay, view settings); empty by default, so every training and
         # evaluation run starts SUMO with exactly the command it always had.
         self.extra_sumo_args = list(extra_sumo_args or [])
+        # Optional detector model for robustness tests: fn(lane, true_halting)
+        # -> the count the lane's detector reports. It only touches what the
+        # POLICY sees (_compute_observation), never the simulation, the reward
+        # or the global state. None = perfect detectors, the exact old path.
+        self.sensor_model = None
         self.sim_max_time = sim_max_time
         self.render_mode = None
 
@@ -680,6 +685,11 @@ class SumoMultiAgentEnv(ParallelEnv):
 
         return observations, rewards, terminations, truncations, infos
 
+    def _sensed_halting(self, lane):
+        """Halting count on a lane as its detector reports it to a controller."""
+        raw = self.conn.lane.getLastStepHaltingNumber(lane)
+        return raw if self.sensor_model is None else self.sensor_model(lane, raw)
+
     def _compute_observation(self, agent):
         """State: [own queue_lane_1..N (zero-padded to max_own_lanes), own_phase,
         own_time_since_change, neighbor_1[queue, phase, time_since_change], ...,
@@ -688,7 +698,7 @@ class SumoMultiAgentEnv(ParallelEnv):
         (self.max_obs_dim) so a parameter-shared policy can consume any
         agent's observation directly."""
         # Own queue lengths (normalized by 20), zero-padded to max_own_lanes
-        queue_lengths = [self.conn.lane.getLastStepHaltingNumber(lane) / 20.0
+        queue_lengths = [self._sensed_halting(lane) / 20.0
                           for lane in self.tls_lanes[agent]]
         queue_lengths += [0.0] * (self.max_own_lanes - len(queue_lengths))
 
@@ -706,7 +716,7 @@ class SumoMultiAgentEnv(ParallelEnv):
         for neighbor_id in self.tls_neighbors[agent]:
             try:
                 n_lanes = self.tls_lanes[neighbor_id]
-                n_queue = (sum(self.conn.lane.getLastStepHaltingNumber(l) for l in n_lanes)
+                n_queue = (sum(self._sensed_halting(l) for l in n_lanes)
                            / (20.0 * max(1, len(n_lanes))))
                 n_green_count = max(1.0, float(len(self.tls_phases[neighbor_id]['green_indices'])))
                 n_phase = self.tls_phases[neighbor_id]['current_green_idx'] / n_green_count
