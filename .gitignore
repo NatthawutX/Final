@@ -34,3 +34,6 @@ slides_backup_*/
 
 # Rendered comparison videos (render_comparison_video.py) - regenerate, do not commit
 videos/
+
+# Built project manual (manual/build_manual.py) - regenerate, do not commit
+manual/out/
