@@ -37,3 +37,6 @@ videos/
 
 # Built project manual (manual/build_manual.py) - regenerate, do not commit
 manual/out/
+
+# Reference documents kept locally (large PDFs, not ours to redistribute)
+data/references/

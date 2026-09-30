@@ -162,8 +162,9 @@ TURNING_COUNTS = load_turning_counts()
 # old level would assert that only the two surveyed junctions carry
 # motorcycles, which contradicts the reason for excluding them.
 #
-# Derived from the two surveys of the same junctions across all three periods:
-# 3,235 cars/h against the 10,371 mixed vehicles/h used previously.
+# Derived from the same survey sessions counted two ways, at the same junctions
+# and periods: 3,235 cars/h against 10,371 vehicles/h with motorcycles included.
+# On this campus road network the difference is almost entirely motorcycles.
 #
 # Set to 1.0 to leave the non-field demand at its original level.
 # =====================================================
@@ -178,10 +179,12 @@ BACKGROUND_SAMPLE_SEED = 20260921
 #
 # The cars-only counts understate the load motorcycles put on the road. A
 # motorcycle is worth some fraction of a car (its passenger-car equivalent,
-# PCE); with motorcycles at roughly 2.2x the number of cars in the earlier mixed
-# survey, the car-equivalent demand is about 1 + 2.2 * PCE times the cars-only
-# counts - 1.55x at PCE 0.25, 2.1x at PCE 0.5, and 3.2x (the old counts) at
-# PCE 1. The 2.2 compares two different surveys, so it is an approximation.
+# PCE); with motorcycles at (10371 - 3235) / 3235 = 2.2x the number of cars in
+# the same survey sessions, the car-equivalent demand is 1 + 2.2 * PCE times the
+# cars-only counts - 1.55x at PCE 0.25, 1.73x at PCE 0.333 (the Thai Department
+# of Highways' motorcycle PCU, Travelled Vehicle-kilometers on Highways Report
+# 2024, Bureau of Highway Safety, 2025), 2.1x at PCE 0.5, and 3.2x (the mixed
+# count itself) at PCE 1.
 #
 # Every demand source is scaled by the same factor - field counts, corridor
 # demand and the background sample - for the same reason the motorcycle
