@@ -1,0 +1,194 @@
+{
+  "net_file": "map.net.xml",
+  "action_mode": "phase",
+  "act_dim": 4,
+  "full_model": "models_mappo/MAPPO_independent_phase/best_actor.pt",
+  "max_own_lanes": 5,
+  "max_neighbors": 2,
+  "obs_dim": 13,
+  "decision_interval": 15,
+  "min_green": 10,
+  "max_green": 60,
+  "yellow_duration": 5,
+  "bridge_host": "127.0.0.1",
+  "bridge_port": 6000,
+  "agent_order": [
+    "257178148",
+    "257287339",
+    "257287343",
+    "257288852",
+    "269822794",
+    "269823084",
+    "375495905",
+    "375615699",
+    "5269551177",
+    "J0"
+  ],
+  "nodes": {
+    "257178148": {
+      "lanes": [
+        "-33195372#9_0",
+        "-69709907#2_0",
+        "436969362#2_0"
+      ],
+      "n_lanes": 3,
+      "n_green": 3,
+      "neighbors": [
+        "5269551177"
+      ],
+      "udp_port": 6001,
+      "model": "models_mappo/MAPPO_independent_phase/per_agent/actor_257178148.pt",
+      "x": 3029.9,
+      "y": 6396.5
+    },
+    "257287339": {
+      "lanes": [
+        "-34369589#4_0",
+        "-949676176#10_0",
+        "949676176#0_0"
+      ],
+      "n_lanes": 3,
+      "n_green": 3,
+      "neighbors": [
+        "257287343",
+        "5269551177"
+      ],
+      "udp_port": 6002,
+      "model": "models_mappo/MAPPO_independent_phase/per_agent/actor_257287339.pt",
+      "x": 4036.8,
+      "y": 6760.9
+    },
+    "257287343": {
+      "lanes": [
+        "-790517004_0",
+        "23841573#0_0",
+        "34369589#0_0"
+      ],
+      "n_lanes": 3,
+      "n_green": 3,
+      "neighbors": [
+        "257287339",
+        "375495905"
+      ],
+      "udp_port": 6003,
+      "model": "models_mappo/MAPPO_independent_phase/per_agent/actor_257287343.pt",
+      "x": 4044.5,
+      "y": 7064.8
+    },
+    "257288852": {
+      "lanes": [
+        "-314723538_0",
+        "-69709912#6_0",
+        "69366736#0_0",
+        "69366770#0_0"
+      ],
+      "n_lanes": 4,
+      "n_green": 4,
+      "neighbors": [
+        "269822794"
+      ],
+      "udp_port": 6004,
+      "model": "models_mappo/MAPPO_independent_phase/per_agent/actor_257288852.pt",
+      "x": 2791.2,
+      "y": 7906.3
+    },
+    "269822794": {
+      "lanes": [
+        "-69366785#4_0",
+        "24836121#0_0",
+        "24836123#12_0"
+      ],
+      "n_lanes": 3,
+      "n_green": 3,
+      "neighbors": [
+        "257288852"
+      ],
+      "udp_port": 6005,
+      "model": "models_mappo/MAPPO_independent_phase/per_agent/actor_269822794.pt",
+      "x": 2739.5,
+      "y": 7412.5
+    },
+    "269823084": {
+      "lanes": [
+        "-24836126#4_0",
+        "-33196012#1_0",
+        "-436969362#1_0",
+        "69366767#6_0"
+      ],
+      "n_lanes": 4,
+      "n_green": 4,
+      "neighbors": [],
+      "udp_port": 6006,
+      "model": "models_mappo/MAPPO_independent_phase/per_agent/actor_269823084.pt",
+      "x": 3049.8,
+      "y": 4839.4
+    },
+    "375495905": {
+      "lanes": [
+        "-23841573#4_0",
+        "-69709925#8_0",
+        "69709925#0_0"
+      ],
+      "n_lanes": 3,
+      "n_green": 3,
+      "neighbors": [
+        "257287343",
+        "375615699"
+      ],
+      "udp_port": 6007,
+      "model": "models_mappo/MAPPO_independent_phase/per_agent/actor_375495905.pt",
+      "x": 4410.7,
+      "y": 7067.4
+    },
+    "375615699": {
+      "lanes": [
+        "-69366726#0_0",
+        "-69366772#10_0",
+        "69366779#4_0",
+        "69709925#5_0"
+      ],
+      "n_lanes": 4,
+      "n_green": 4,
+      "neighbors": [
+        "375495905"
+      ],
+      "udp_port": 6008,
+      "model": "models_mappo/MAPPO_independent_phase/per_agent/actor_375615699.pt",
+      "x": 4411.8,
+      "y": 7297.5
+    },
+    "5269551177": {
+      "lanes": [
+        "-949676176#4_0",
+        "1006960568#0_0",
+        "33195372#0_0"
+      ],
+      "n_lanes": 3,
+      "n_green": 3,
+      "neighbors": [
+        "257178148",
+        "257287339"
+      ],
+      "udp_port": 6009,
+      "model": "models_mappo/MAPPO_independent_phase/per_agent/actor_5269551177.pt",
+      "x": 3628.9,
+      "y": 6678.4
+    },
+    "J0": {
+      "lanes": [
+        "685771806#6_0",
+        "685771806#6_1",
+        "69366722#3_0",
+        "69366777#0_0",
+        "69366777#0_1"
+      ],
+      "n_lanes": 5,
+      "n_green": 3,
+      "neighbors": [],
+      "udp_port": 6010,
+      "model": "models_mappo/MAPPO_independent_phase/per_agent/actor_J0.pt",
+      "x": 3483.9,
+      "y": 7808.8
+    }
+  }
+}
