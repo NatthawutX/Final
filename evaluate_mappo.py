@@ -46,7 +46,8 @@ RESULT_CSV = {("phase", ""): "results_phase.csv",
               ("cyclic", ""): "results_metrics.csv",
               ("phase", "x1.5"): "results_demand_x1.5.csv",
               ("phase", "x2"): "results_demand_x2.csv"}
-EXTRA_CSVS = ["results_seeds_s100.csv", "results_seeds_s200.csv", "results_budget_300k.csv"]
+EXTRA_CSVS = ["results_phase_300k.csv", "results_seeds_s100.csv", "results_seeds_s200.csv",
+              "results_budget_300k.csv"]
 
 
 def action_mode_for(method, requested):
