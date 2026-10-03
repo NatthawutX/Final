@@ -126,16 +126,18 @@ def observe_msg(step, tls, queues, phase_idx, n_green, time_since, sim_time):
             "sim_time": sim_time}
 
 
-def action_msg(step, tls, action, neighbor_status=None, decide_ms=None):
+def action_msg(step, tls, action, neighbor_status=None, decide_ms=None, probs=None):
     """agent -> bridge. The entire control authority of the policy: one integer,
     0/1 in the cyclic action space or a green-phase index under phase selection.
 
-    neighbor_status rides along purely so the monitoring view can show which
-    controllers are flying blind. It is telemetry, not part of any decision -
-    the bridge never reads it back into the simulation.
+    neighbor_status and probs ride along purely so the monitoring view can show
+    which controllers are flying blind and how sure each policy is. They are
+    telemetry, not part of any decision - the bridge never reads them back into
+    the simulation.
     """
     return {"type": "action", "step": step, "tls": tls, "action": int(action),
-            "neighbor_status": neighbor_status or {}, "decide_ms": decide_ms}
+            "neighbor_status": neighbor_status or {}, "decide_ms": decide_ms,
+            "probs": probs}
 
 
 def hello_msg(tls, pid, udp_port):

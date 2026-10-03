@@ -40,3 +40,8 @@ manual/out/
 
 # Reference documents kept locally (large PDFs, not ours to redistribute)
 data/references/
+
+# Operator console: accounts (password hashes), session key, and per-run output
+console/users.json
+console/secret.key
+console_runs/

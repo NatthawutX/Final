@@ -218,6 +218,7 @@ class Bridge:
                 node.update(action=actions[t],
                             neighbor_status=msg.get("neighbor_status", {}),
                             decide_ms=msg.get("decide_ms"),
+                            probs=msg.get("probs"),
                             decisions=node["decisions"] + 1)
                 degraded = [v for v in msg.get("neighbor_status", {}).values() if v != "ok"]
                 node["status"] = "degraded" if degraded else "ok"
@@ -236,7 +237,7 @@ class Bridge:
                 phase_now = self.pending_obs[t][1]
                 actions[t] = proto.hold_action(self.action_mode, phase_now)
                 node = self.state["nodes"][t]
-                node.update(status="dead", action=actions[t],
+                node.update(status="dead", action=actions[t], probs=None,
                             fallbacks=node["fallbacks"] + 1, neighbor_status={})
         return actions
 
@@ -369,10 +370,28 @@ def main():
     p.add_argument("--summary-out", default=None)
     p.add_argument("--tripinfo-out", default=None,
                    help="write SUMO tripinfo for the episode, for traffic metrics")
+    p.add_argument("--console", action="store_true",
+                   help="operator console: runs are started, paced and steered from "
+                        "the browser (console/), and the bridge stays up between runs. "
+                        "Without this flag nothing below changes - experiments use the "
+                        "default path")
     args = p.parse_args()
 
     topo = load(args.topology)
     print(f">> action_mode={topo.get('action_mode', 'cyclic')}")
+
+    if args.console:
+        from console.engine import ConsoleBridge
+        from console.app import start_console
+        bridge = ConsoleBridge(topo, args)
+        bridge.serve()
+        start_console(bridge, args.dashboard_port)
+        print(f">> console: http://127.0.0.1:{args.dashboard_port}")
+        expected = args.wait_for if args.wait_for is not None else len(topo["nodes"])
+        bridge.wait_for_agents(expected, args.wait_timeout)
+        bridge.run_forever()
+        return
+
     bridge = Bridge(topo, args)
     bridge.serve()
 

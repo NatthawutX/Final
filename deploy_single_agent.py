@@ -109,6 +109,22 @@ class SingleIntersectionController:
                 logits[..., self.n_valid:] = MASKED_LOGIT
         return int(torch.argmax(logits, dim=-1).item())
 
+    def decide_with_probs(self, observation):
+        """decide(), plus the softmax over this junction's own phases.
+
+        The action is the same argmax as decide() - the probabilities are only
+        shown to an operator (the console's "AI recommends" mode). For a MAPPO
+        actor they are its policy; for a value-based network they are a softmax
+        of Q-values, a ranking rather than a probability.
+        """
+        with torch.no_grad():
+            logits = self.net(torch.as_tensor(observation, dtype=torch.float32).unsqueeze(0))
+            if self.n_valid < self.act_dim:
+                logits[..., self.n_valid:] = MASKED_LOGIT
+            action = int(torch.argmax(logits, dim=-1).item())
+            probs = torch.softmax(logits[0, :self.n_valid], dim=-1).tolist()
+        return action, [round(p, 4) for p in probs]
+
 
 def find_run(run_name):
     """(family dir, run dir) for a run, looking in every model family."""

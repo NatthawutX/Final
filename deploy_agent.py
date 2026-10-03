@@ -151,6 +151,13 @@ def main():
             msg = reader.read()
             if msg is None or msg.get("type") == "shutdown":
                 break
+            if msg.get("type") == "reset":
+                # a new episode (operator console): simulated time restarts at
+                # 0, so a report kept from the last run would look fresh
+                last_report.clear()
+                with listener.lock:
+                    listener.latest.clear()
+                continue
             if msg.get("type") != "observe":
                 continue
 
@@ -209,11 +216,11 @@ def main():
                                      msg["time_since"], max_own)
             obs = np.array(proto.build_observation(own, reports, node["neighbors"],
                                                    max_own, max_nbr), dtype=np.float32)
-            action = ctrl.decide(obs)
+            action, probs = ctrl.decide_with_probs(obs)
             decide_ms = (time.perf_counter() - t0) * 1000.0
 
             sock.sendall(proto.encode(
-                proto.action_msg(step, args.tls, action, status, round(decide_ms, 2))))
+                proto.action_msg(step, args.tls, action, status, round(decide_ms, 2), probs)))
             decisions += 1
 
             if not args.quiet and decisions % 20 == 0:

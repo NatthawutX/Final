@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}รายงานย้อนหลัง · ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
+{% block body %}
+<main><div class="wrap panel">
+  <h1 style="font-size:20px;margin:2px 0 10px">รายงานย้อนหลัง</h1>
+  {% if runs %}
+  <table class="data">
+    <tr><th>รอบ</th><th>ช่วงเวลา</th><th class="n">ปริมาณรถ</th><th class="n">seed</th><th>เริ่มโดย</th>
+        <th>ครบเวลา</th><th class="n">คำสั่งจากเจ้าหน้าที่</th><th>ตรวจซ้ำกับผล AI</th></tr>
+    {% for r in runs %}
+    <tr><td><a href="/report/{{ r.id }}">{{ r.id }}</a></td><td>ช่วง{{ r.scenario_th }}</td>
+        <td class="n">{{ r.demand }}</td><td class="n">{{ r.seed }}</td><td>{{ r.started_by }}</td>
+        <td>{{ 'ครบ' if r.completed else 'จบก่อน' }}</td><td class="n">{{ r.n_commands }}</td>
+        <td>{% if r.reproduces_ai %}<span class="yes">ตรงทุกตัวเลข</span>{% elif r.reproduces_ai is sameas false %}<span class="no">ไม่ตรง</span>{% else %}-{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<div class="empty">ยังไม่มีรอบที่จบแล้ว</div>{% endif %}
+</div></main>
+{% endblock %}

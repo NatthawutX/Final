@@ -3,6 +3,8 @@
 #
 #   .\deploy_run_all.ps1                      evening, seed 10001, SUMO window
 #   .\deploy_run_all.ps1 -RouteIdx 0 -NoGui
+#   .\deploy_run_all.ps1 -Console             operator console: log in, pick the
+#                                             scenario and start runs from the browser
 #
 # Each controller gets its own console so the audience can see ten separate
 # processes, and closing one is a real failure rather than a simulated one.
@@ -13,7 +15,8 @@ param(
     [int]$SimTime = 3600,
     [double]$Realtime = 10,
     [int]$DashboardPort = 8080,
-    [switch]$NoGui
+    [switch]$NoGui,
+    [switch]$Console
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,6 +32,7 @@ $bridgeArgs = @("-u", "deploy_bridge.py", "--route-idx", $RouteIdx, "--seed", $S
                 "--sim-time", $SimTime, "--realtime", $Realtime,
                 "--dashboard-port", $DashboardPort, "--wait-for", $junctions.Count)
 if (-not $NoGui) { $bridgeArgs += "--gui" }
+if ($Console) { $bridgeArgs += "--console" }
 
 Write-Host ">> starting bridge (owns SUMO + the monitoring view)" -ForegroundColor Cyan
 Start-Process -FilePath "py" -ArgumentList $bridgeArgs
@@ -41,7 +45,12 @@ foreach ($tls in $junctions) {
 }
 
 Write-Host ""
-Write-Host ">> dashboard: http://127.0.0.1:$DashboardPort" -ForegroundColor Green
+if ($Console) {
+    Write-Host ">> console: http://127.0.0.1:$DashboardPort  (first login: admin / admin)" -ForegroundColor Green
+    Start-Sleep -Seconds 4   # the console reads the network once before it answers
+} else {
+    Write-Host ">> dashboard: http://127.0.0.1:$DashboardPort" -ForegroundColor Green
+}
 Write-Host ">> each controller has its own window and its own pid - check Task Manager"
 Write-Host ">> use the dashboard's kill button, or close a controller's window, to"
 Write-Host "   drop that junction to the fixed-time fallback"

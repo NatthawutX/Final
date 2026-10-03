@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="th"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}ศูนย์ควบคุมสัญญาณไฟ{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='console.css') }}">
+</head><body>
+{% if me %}
+<header class="topbar">
+  <div class="brand">ศูนย์ควบคุมสัญญาณไฟจราจร <small>MARL 10 แยก</small></div>
+  <nav class="nav">
+    <a href="/" class="{{ 'on' if request.path == '/' else '' }}">คอนโซล</a>
+    <a href="/runs" class="{{ 'on' if request.path.startswith('/runs') or request.path.startswith('/report') else '' }}">รายงานย้อนหลัง</a>
+    {% if me.role == 'admin' %}<a href="/admin/users" class="{{ 'on' if request.path.startswith('/admin') else '' }}">จัดการผู้ใช้</a>{% endif %}
+    <a href="/account" class="{{ 'on' if request.path.startswith('/account') else '' }}">บัญชีของฉัน</a>
+  </nav>
+  <div class="who">{{ me.name }} <span class="role">{{ ROLE_TH[me.role] }}</span></div>
+  <a href="/logout">ออกจากระบบ</a>
+</header>
+{% if me.must_change %}
+<div class="banner">บัญชีนี้ยังใช้รหัสผ่านเริ่มต้นอยู่ <a href="/account">เปลี่ยนรหัสผ่าน</a></div>
+{% endif %}
+{% endif %}
+{% block body %}{% endblock %}
+</body></html>

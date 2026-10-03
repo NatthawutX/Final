@@ -5,6 +5,7 @@ Launch the whole distributed system: one bridge, ten controllers.
     py deploy_run.py --kill 257287343,J0            # start without two controllers
     py deploy_run.py --drop-rate 0.3                # every link loses 30% of messages
     py deploy_run.py --no-dashboard --summary-out run.json
+    py deploy_run.py --console                      # operator console (console/)
 
 Every controller is a real separate OS process with its own pid - check them in
 Task Manager while it runs. Nothing here is a thread pretending to be a node.
@@ -42,6 +43,8 @@ def main():
     p.add_argument("--stale-limit", type=float, default=45.0)
     p.add_argument("--fail-after", type=int, default=0)
     p.add_argument("--quiet-agents", action="store_true", default=True)
+    p.add_argument("--console", action="store_true",
+                   help="operator console in the browser instead of one fixed run")
     args = p.parse_args()
 
     topo = load(args.topology)
@@ -69,6 +72,8 @@ def main():
         bridge_cmd += ["--summary-out", args.summary_out]
     if args.tripinfo_out:
         bridge_cmd += ["--tripinfo-out", args.tripinfo_out]
+    if args.console:
+        bridge_cmd.append("--console")
 
     print(f">> bridge: {len(agents)}/{len(topo['nodes'])} controllers will be started")
     if skip:
@@ -92,7 +97,9 @@ def main():
 
     print(f">> {len(procs)} controller processes started: "
           f"pids {[p_.pid for p_ in procs]}")
-    if not args.no_dashboard:
+    if args.console:
+        print(f">> console: http://127.0.0.1:{args.dashboard_port}")
+    elif not args.no_dashboard:
         print(f">> dashboard: http://127.0.0.1:{args.dashboard_port}")
 
     try:

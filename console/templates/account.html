@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}บัญชีของฉัน · ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
+{% block body %}
+<main><div class="panel card">
+  <h1 style="font-size:19px;margin:4px 0 12px">เปลี่ยนรหัสผ่าน</h1>
+  <form method="post" class="form">
+    <label>รหัสผ่านเดิม <input type="password" name="old" autocomplete="current-password" required></label>
+    <label>รหัสผ่านใหม่ <input type="password" name="new" autocomplete="new-password" required minlength="4"></label>
+    <label>รหัสผ่านใหม่อีกครั้ง <input type="password" name="new2" autocomplete="new-password" required minlength="4"></label>
+    {% if error %}<div class="err">{{ error }}</div>{% endif %}
+    {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
+    <div class="row"><button class="primary" type="submit">บันทึก</button></div>
+  </form>
+</div></main>
+{% endblock %}

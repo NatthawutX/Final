@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}รายงานรอบ {{ r.id }} · ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
+{% macro num(v, d) %}{% if v is none %}-{% else %}{{ "{:,.{}f}".format(v, d) }}{% endif %}{% endmacro %}
+{% macro fmt_t(sec) %}{% set s = (sec or 0)|int %}{{ '%02d:%02d'|format(s // 60, s % 60) }}{% endmacro %}
+{% block body %}
+<main><div class="wrap stack">
+  <div class="runbar">
+    <h1 style="font-size:21px;margin:0">รายงานรอบ {{ r.id }}</h1>
+    <span class="spacer"></span>
+    <a class="noprint" href="/export/{{ r.id }}/report.csv"><button>ดาวน์โหลด CSV</button></a>
+    <a class="noprint" href="/export/{{ r.id }}/audit.csv"><button>บันทึกการสั่งการ CSV</button></a>
+    <button class="primary noprint" onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button>
+  </div>
+
+  <div class="panel">
+    <table class="data">
+      <tr><th>ช่วงเวลา</th><td>ช่วง{{ r.scenario_th }}</td><th>ปริมาณรถ</th><td>{{ r.demand }} เท่า</td>
+          <th>seed</th><td>{{ r.seed }}</td></tr>
+      <tr><th>เริ่มโดย</th><td>{{ r.started_by }}</td><th>เวลาจำลอง</th><td>{{ fmt_t(r.sim_time) }} นาที</td>
+          <th>คำสั่งจากเจ้าหน้าที่</th><td>{{ r.n_commands }} รายการ</td></tr>
+    </table>
+  </div>
+
+  {% if not r.completed %}
+  <div class="forced">รอบนี้จบก่อนครบเวลา ตัวเลขด้านล่างคิดจากช่วงที่จำลองไปแล้วเท่านั้น จึงไม่เทียบกับผลอ้างอิง</div>
+  {% elif not r.comparable %}
+  <div class="forced">seed นี้ไม่อยู่ในชุดที่รายงานผล (10001–10008) จึงไม่มีผลอ้างอิงให้เทียบ</div>
+  {% endif %}
+  {% if r.reproduces_ai %}
+  <div class="panel" style="border-color:var(--go)"><b class="yes">ตรวจซ้ำผ่าน:</b> รอบนี้ไม่มีคนสั่งการ
+    และตัวเลขทุกตัวตรงกับผล AI ล้วนที่รายงานไว้บน episode เดียวกัน ({{ r.ai_method }}) แปลว่าระบบกระจายที่ใช้งานอยู่คือโมเดลเดียวกับที่รายงานผล</div>
+  {% elif r.reproduces_ai is sameas false %}
+  <div class="forced">รอบนี้ไม่มีคนสั่งการ แต่ตัวเลขไม่ตรงกับผล AI ล้วนที่รายงานไว้ ควรตรวจสอบ</div>
+  {% endif %}
+
+  <div class="panel">
+    <h2>ตัวชี้วัด (คิดจาก tripinfo ด้วยโค้ดเดียวกับที่ใช้ในวิทยานิพนธ์)</h2>
+    <table class="data">
+      <tr><th>ตัวชี้วัด</th><th>หน่วย</th><th class="n">รอบนี้</th>
+        {% for k, ref in r.references.items() %}<th class="n">{{ ref.label }}</th>{% endfor %}
+        {% if r.operator_used and r.references.ai %}<th class="n">รอบนี้ เทียบ AI ล้วน</th>{% endif %}</tr>
+      {% for key, label, unit, d in r.metric_spec %}
+      {% set v = r.metrics.get(key) %}
+      <tr><td>{{ label }}</td><td>{{ unit }}</td><td class="n"><b>{{ num(v, d) }}</b></td>
+        {% for k, ref in r.references.items() %}<td class="n">{{ num(ref['values'].get(key), d) }}</td>{% endfor %}
+        {% if r.operator_used and r.references.ai %}
+          {% set a = r.references.ai['values'].get(key) %}
+          <td class="n">{% if v is not none and a %}{{ "{:+.1f}%".format(100 * (v - a) / a) }}{% else %}-{% endif %}</td>
+        {% endif %}</tr>
+      {% endfor %}
+    </table>
+    <p class="note">ยิ่งน้อยยิ่งดี ยกเว้น "รถที่ถึงปลายทาง" ที่ยิ่งมากยิ่งดี · ผลอ้างอิงเป็นค่าที่วัดไว้แล้วบน episode เดียวกัน (ช่วงเวลา ปริมาณรถ และ seed เดียวกัน)</p>
+  </div>
+
+  <div class="panel">
+    <h2>การควบคุมรายแยก</h2>
+    <table class="data">
+      <tr><th>แยก</th><th class="n">เวลาที่ใช้คำสั่งเจ้าหน้าที่ (นาที)</th><th class="n">รอบตัดสินใจที่ใช้คำสั่งเจ้าหน้าที่</th>
+          <th class="n">รอบที่ใช้โหมดสำรอง</th></tr>
+      {% for p in r.per_junction %}
+      <tr><td>{{ p.label }} <span class="mono">{{ p.tls }}</span></td><td class="n">{{ p.operator_minutes }}</td>
+          <td class="n">{{ p.operator_steps }}</td><td class="n">{{ p.fallback_steps }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2>แจ้งเตือนที่เกิดขึ้น ({{ r.alerts|length }})</h2>
+    {% if r.alerts %}
+    <table class="data">
+      <tr><th>แยก</th><th>ระดับ</th><th>รายละเอียด</th><th>เริ่ม</th><th>สิ้นสุด</th></tr>
+      {% for a in r.alerts %}
+      <tr><td>{{ a.label }}</td><td>{{ {'crit': 'วิกฤต', 'warn': 'เตือน', 'info': 'ข้อมูล'}[a.sev] }}</td>
+          <td>{{ a.msg }}</td><td>{{ fmt_t(a.first) }}</td><td>{{ fmt_t(a.ended) if a.ended is defined else 'ถึงตอนจบ' }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<div class="empty">ไม่มีแจ้งเตือน</div>{% endif %}
+  </div>
+
+  <div class="panel">
+    <h2>บันทึกการสั่งการ ({{ audit|length }} รายการ)</h2>
+    {% if audit %}
+    <table class="data">
+      <tr><th>เวลาจำลอง</th><th>เวลาจริง</th><th>ผู้ใช้</th><th>แยก</th><th>รายการ</th></tr>
+      {% for a in audit %}
+      <tr><td>{{ fmt_t(a.sim_time|int) }}</td><td class="mono">{{ a.wall[11:] }}</td><td>{{ a.user }}</td>
+          <td>{{ a.label }}</td><td>{{ a.event }} {% if a.detail %}<span style="color:var(--dim)">{{ a.detail }}</span>{% endif %}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<div class="empty">ไม่มีรายการ</div>{% endif %}
+  </div>
+</div></main>
+{% endblock %}
