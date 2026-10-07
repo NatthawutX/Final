@@ -41,13 +41,15 @@ from traffic_metrics import METRIC_SPEC, format_metric
 
 SB3_LABELS = ("IPPO", "IA2C", "IDQN", "IQRDQN")
 
-# where the evaluator wrote each (action space, demand level)
-RESULT_CSV = {("phase", ""): "results_phase.csv",
-              ("cyclic", ""): "results_metrics.csv",
-              ("phase", "x1.5"): "results_demand_x1.5.csv",
-              ("phase", "x2"): "results_demand_x2.csv"}
-EXTRA_CSVS = ["results_phase_300k.csv", "results_seeds_s100.csv", "results_seeds_s200.csv",
-              "results_budget_300k.csv"]
+# where the evaluator wrote each (action space, demand level). Since
+# 2026-10-04 sumo_env owns the light (own_light=True), so only the result sets
+# measured on the fixed light can be reproduced here; the older CSVs
+# (results_phase.csv, results_phase_300k.csv, ...) need own_light=False.
+RESULT_CSV = {("phase", ""): "results_fix_300k.csv",
+              ("cyclic", ""): "results_cyclic_fix_300k.csv",
+              ("phase", "x1.5"): "results_demand_fix_x1.5.csv",
+              ("phase", "x2"): "results_demand_fix_x2.csv"}
+EXTRA_CSVS = ["results_budget_fix_150k.csv"]
 
 
 def action_mode_for(method, requested):

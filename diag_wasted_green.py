@@ -15,7 +15,9 @@ Three episodes per controller (one per scenario, BASE_SEED 10001), so read it
 as a mechanism check, not as a result to test for significance.
 
     py diag_wasted_green.py              # writes results_wasted_green.csv
+    py diag_wasted_green.py --suffix _300k_fix --csv-out results_wasted_green_fix.csv
 """
+import argparse
 import collections
 import csv
 import os
@@ -29,15 +31,20 @@ ROUTES = "routes_morning.rou.xml,routes_midday.rou.xml,routes_evening.rou.xml"
 SEED = 10001
 CPU = torch.device("cpu")
 
-CONTROLLERS = [  # (label, action_mode, factory)
-    ("Always-switch", "cyclic", make_always_switch_predict_fn),
-    ("MAPPO_independent", "cyclic",
-     lambda e: make_mappo_predict_fn("models_mappo/MAPPO_independent/best_actor.pt", e, CPU)),
-    ("MAPPO_independent_phase", "phase",
-     lambda e: make_mappo_predict_fn("models_mappo/MAPPO_independent_phase/best_actor.pt", e, CPU)),
-    ("QMIX_phase", "phase",
-     lambda e: make_mappo_predict_fn("models_vdn/QMIX_phase/best_actor.pt", e, CPU)),
-]
+def controllers(suffix=""):
+    """(label, action_mode, factory). `suffix` picks another training run of
+    the same three models, e.g. "_300k_fix" for MAPPO_independent_300k_fix."""
+    def learned(path):
+        return lambda e: make_mappo_predict_fn(path, e, CPU)
+    return [
+        ("Always-switch", "cyclic", make_always_switch_predict_fn),
+        ("MAPPO_independent" + suffix, "cyclic",
+         learned(f"models_mappo/MAPPO_independent{suffix}/best_actor.pt")),
+        ("MAPPO_independent_phase" + suffix, "phase",
+         learned(f"models_mappo/MAPPO_independent_phase{suffix}/best_actor.pt")),
+        ("QMIX_phase" + suffix, "phase",
+         learned(f"models_vdn/QMIX_phase{suffix}/best_actor.pt")),
+    ]
 
 
 def phase_demand(env, agent):
@@ -73,19 +80,23 @@ def measure(action_mode, factory):
 
 
 def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--suffix", default="", help="run-name suffix of the three learned models")
+    p.add_argument("--csv-out", default="results_wasted_green.csv")
+    args = p.parse_args()
     rows = []
-    for label, mode, factory in CONTROLLERS:
+    for label, mode, factory in controllers(args.suffix):
         c = measure(mode, factory)
         n = c["decisions"]
         rows.append((label, mode, n, 100 * c["empty"] / n, 100 * c["empty_while_queued"] / n))
         print(f"{label:<26}{mode:<8} green on an empty phase {rows[-1][3]:5.1f}%   "
               f"...while another phase had a queue {rows[-1][4]:5.1f}%   ({n} decisions)")
-    with open("results_wasted_green.csv", "w", newline="") as f:
+    with open(args.csv_out, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["controller", "action_mode", "decisions", "pct_green_empty",
                     "pct_green_empty_while_queued"])
         w.writerows(rows)
-    print(">> results_wasted_green.csv")
+    print(f">> {args.csv_out}")
 
 
 if __name__ == "__main__":

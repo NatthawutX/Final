@@ -50,6 +50,7 @@ def sumolib_net():
 LABEL = {"Always-switch": "สลับไฟทุก 15 วิ (ไม่มี AI)",
          "MAPPO_independent_phase": "MAPPO 10 สมอง (เลือกเฟส)",
          "MAPPO_independent_phase_300k": "MAPPO 10 สมอง (300k)", "QMIX_phase_300k": "QMIX (300k)",
+         "MAPPO_independent_phase_300k_fix": "MAPPO 10 สมอง (300k)", "QMIX_phase_300k_fix": "QMIX (300k)",
          "QMIX_phase": "QMIX (เลือกเฟส)", "MaxPressure": "Max Pressure",
          "Fixed-time": "ไฟรอบยาว", "SOTL": "SOTL"}
 GREEN, AMBER, RED = "#0ca30c", "#fab219", "#d03b3b"
@@ -167,7 +168,7 @@ def colour_of(state, links):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--methods", default="Always-switch,MAPPO_independent_phase_300k")
+    p.add_argument("--methods", default="Always-switch,MAPPO_independent_phase_300k_fix")
     p.add_argument("--scenario", choices=SCENARIO_NAMES, default="evening")
     p.add_argument("--direction", choices=["eastbound", "westbound"], default=None,
                    help="Default: the peak direction of the scenario")

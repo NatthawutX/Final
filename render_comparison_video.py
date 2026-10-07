@@ -45,6 +45,7 @@ import sumolib  # noqa: E402
 LABEL = {"Always-switch": "สลับไฟทุก 15 วิ (ไม่มี AI)",
          "MAPPO_independent_phase": "MAPPO 10 สมอง (AI)",
          "MAPPO_independent_phase_300k": "MAPPO 10 สมอง (AI)", "QMIX_phase_300k": "QMIX (AI)",
+         "MAPPO_independent_phase_300k_fix": "MAPPO 10 สมอง (AI)", "QMIX_phase_300k_fix": "QMIX (AI)",
          "QMIX_phase": "QMIX (AI)", "VDN_phase": "VDN (AI)",
          "MaxPressure": "Max Pressure", "Fixed-time": "ไฟรอบยาว", "SOTL": "SOTL"}
 SCENARIO_TH = {"morning": "ช่วงเช้า", "midday": "ช่วงกลางวัน", "evening": "ช่วงเย็น"}
@@ -114,7 +115,7 @@ def state_at(seq, t):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--methods", default="Always-switch,MAPPO_independent_phase_300k")
+    p.add_argument("--methods", default="Always-switch,MAPPO_independent_phase_300k_fix")
     p.add_argument("--scenario", choices=SCENARIO_NAMES, default="evening")
     p.add_argument("--seed", type=int, default=BASE_SEEDS[0])
     p.add_argument("--demand", choices=["", "x1.5", "x2"], default="")

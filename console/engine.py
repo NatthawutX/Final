@@ -40,11 +40,13 @@ from traffic_metrics import parse_tripinfo, summarize_tripinfo
 from console.layout import build_layout
 
 SCENARIO_TH = {"morning": "เช้า", "midday": "กลางวัน", "evening": "เย็น"}
-# demand level -> route-file suffix and the CSV holding the measured rows for it
-DEMANDS = {"1.0": ("", "results_phase_300k.csv"),
-           "1.5": ("_x1.5", "results_demand_x1.5.csv"),
-           "1.73": ("_x1.73", "results_demand_x1.73.csv"),
-           "2.0": ("_x2", "results_demand_x2.csv")}
+# demand level -> route-file suffix and the CSV holding the measured rows for it.
+# The fixed-light sets (sumo_env own_light=True, 2026-10-04): the console runs
+# that env, so only these rows can be reproduced.
+DEMANDS = {"1.0": ("", "results_fix_300k.csv"),
+           "1.5": ("_x1.5", "results_demand_fix_x1.5.csv"),
+           "1.73": ("_x1.73", "results_demand_fix_x1.73.csv"),
+           "2.0": ("_x2", "results_demand_fix_x2.csv")}
 REPORTED_SEEDS = range(10001, 10009)
 SPEEDS = (0, 0.5, 1, 2, 5, 10)          # 0 = as fast as possible
 RUNS_DIR = "console_runs"

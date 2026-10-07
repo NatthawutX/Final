@@ -100,6 +100,11 @@ MAX_PHASE_STARVE = 180.0
 REWARD_TELEPORT_PENALTY = 5.0
 REWARD_STARVE_THRESHOLD = 100.0  # seconds of average per-vehicle wait
 
+# Remaining duration given to every phase the env sets (see own_light). Far
+# longer than an episode, so SUMO's static program in map.net.xml (30 s green,
+# 3 s yellow) can never advance a light on its own.
+HOLD_PHASE_S = 1e6
+
 
 class SumoMultiAgentEnv(ParallelEnv):
     metadata = {'render_modes': ['human', 'rgb_array'], "name": "sumo_marl_v0"}
@@ -109,9 +114,19 @@ class SumoMultiAgentEnv(ParallelEnv):
                  reward_mode="local", reward_alpha=0.5,
                  max_neighbors=None, label=None, seed=None,
                  tripinfo_file=None, reward_profile="v1", reward_w_stops=None,
-                 action_mode="cyclic", extra_sumo_args=None):
+                 action_mode="cyclic", extra_sumo_args=None, own_light=True):
         super().__init__()
         self.net_file = net_file
+        # True (default since 2026-10-04): the env owns the light. Every phase
+        # it sets - the first green at reset, each yellow, each green - is
+        # given HOLD_PHASE_S of remaining duration, so the light shows exactly
+        # what the env believes and a yellow lasts the env's 5 s.
+        # False: the old behaviour every result before 2026-10-04 was measured
+        # with. setPhase alone left SUMO's static program running underneath:
+        # a green held past 30 s was advanced by SUMO while the env still
+        # believed the old phase, and each 5 s "yellow" was 3 s of yellow plus
+        # 2 s of the program's next green. Kept only to reproduce those CSVs.
+        self.own_light = own_light
 
         # Reward weights. "v1" is the default and is byte-identical to the
         # reward every model up to 2026-09-21 was trained on; see
@@ -436,11 +451,23 @@ class SumoMultiAgentEnv(ParallelEnv):
             self.tls_phases[agent]['time_since_last_change'] = 0
             self.tls_phases[agent]['time_since_served'] = [
                 0.0] * len(self.tls_phases[agent]['green_indices'])
+            if self.own_light:
+                # SUMO starts the program at phase 0 with its 30 s duration;
+                # pin the light to the green the env believes it is showing.
+                self._set_light(agent, self.tls_phases[agent]['green_indices'][0])
 
         observations = {agent: self._compute_observation(agent) for agent in self.agents}
         infos = {agent: {} for agent in self.agents}
 
         return observations, infos
+
+    def _set_light(self, agent, sumo_phase):
+        """Show `sumo_phase` (an index into the native program) at `agent`.
+        With own_light the phase is held until the env sets another one;
+        without it SUMO's own phase duration still applies (the old path)."""
+        self.conn.trafficlight.setPhase(agent, sumo_phase)
+        if self.own_light:
+            self.conn.trafficlight.setPhaseDuration(agent, HOLD_PHASE_S)
 
     def _init_stop_tracking(self):
         """Subscribe every controlled lane to its halting count.
@@ -564,7 +591,7 @@ class SumoMultiAgentEnv(ParallelEnv):
                 # hand, that is what previously locked lights into "online" mode.
                 yellow_idx = ph['yellow_dict'].get(current_sumo_phase)
                 if yellow_idx is not None:
-                    self.conn.trafficlight.setPhase(agent, yellow_idx)
+                    self._set_light(agent, yellow_idx)
 
                 pending_green_phases[agent] = next_sumo_phase
                 self._switched_this_step.add(agent)
@@ -597,7 +624,7 @@ class SumoMultiAgentEnv(ParallelEnv):
         for agent, next_sumo_phase in pending_green_phases.items():
             program_id = self.tls_phases[agent]['program_id']
             self.conn.trafficlight.setProgram(agent, program_id)
-            self.conn.trafficlight.setPhase(agent, next_sumo_phase)
+            self._set_light(agent, next_sumo_phase)
 
         # =====================================================
         # 4. Update time tracking for NON-switching agents
