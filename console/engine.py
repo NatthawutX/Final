@@ -118,7 +118,8 @@ class ConsoleBridge(Bridge):
         self.state.update({
             "run": {"active": False, "id": None, "scenario": None, "demand": None,
                     "seed": None, "speed": 1, "paused": False, "sim_max": args.sim_time,
-                    "next_decision_at": None, "last_report": self._latest_report()},
+                    "next_decision_at": None, "last_report": self._latest_report(),
+                    "started_by": None},
             "alerts": [], "alert_log": [], "audit": [], "running_vehicles": 0,
         })
         for t, node in self.state["nodes"].items():
@@ -182,21 +183,30 @@ class ConsoleBridge(Bridge):
         self.stop_requested = False
         self.start_event.set()
 
-    def stop_run(self, user):
+    def _check_run_owner(self, user, role):
+        """A viewer may run the simulation to watch it, but only steer a run they
+        started; operators and admins may stop or pace anyone's run."""
+        if role == "viewer" and self.state["run"].get("started_by") != user:
+            raise ValueError("บัญชีผู้ชมจัดการได้เฉพาะรอบที่ตัวเองเริ่ม")
+
+    def stop_run(self, user, role="operator"):
         if not self.state["run"]["active"]:
             raise ValueError("ไม่มีรอบที่กำลังรัน")
+        self._check_run_owner(user, role)
         self.stop_requested = True
         self.log(user, "สั่งจบรอบก่อนเวลา")
 
-    def set_speed(self, speed, user):
+    def set_speed(self, speed, user, role="operator"):
         speed = float(speed)
         if speed not in SPEEDS:
             raise ValueError("ความเร็วไม่ถูกต้อง")
+        self._check_run_owner(user, role)
         with self.lock:
             self.state["run"]["speed"] = speed
         self.log(user, "เปลี่ยนความเร็ว", detail=("เร็วที่สุด" if speed == 0 else f"{speed:g}x"))
 
-    def set_pause(self, paused, user):
+    def set_pause(self, paused, user, role="operator"):
+        self._check_run_owner(user, role)
         with self.lock:
             self.state["run"]["paused"] = bool(paused)
         self.log(user, "หยุดชั่วคราว" if paused else "เล่นต่อ")
@@ -377,7 +387,7 @@ class ConsoleBridge(Bridge):
             self.state["metrics"].update(reward=0.0, delay_veh_h=0.0, total_queue=0)
             self.state["run"].update(active=True, id=run_id, scenario=scenario,
                                      demand=cfg["demand"], seed=cfg["seed"],
-                                     speed=cfg["speed"], paused=False)
+                                     speed=cfg["speed"], paused=False, started_by=cfg["user"])
             for node in self.state["nodes"].values():
                 node.update(fallbacks=0, decisions=0, operator_steps=0, forced=None,
                             ai_action=None, probs=None, applied=None, source=None)
@@ -495,6 +505,15 @@ class ConsoleBridge(Bridge):
                        else "มีเฟสอื่นรอเกิน 180 วินาที")
                 msg = f"ระบบเปลี่ยนเป็นเฟส {shown + 1} แทน ({why})"
                 with self.lock:
+                    c = self.control[t]
+                    if c["mode"] == "manual":
+                        # A standing manual command would pull the light straight
+                        # back to the phase the safety rule just ended - another
+                        # 5 s yellow each time. Hold what is showing instead and
+                        # let the operator choose again.
+                        c["target"] = int(shown)
+                        self.state["nodes"][t]["target"] = int(shown)
+                        msg += f" · ค้างเฟส {shown + 1} ต่อ เลือกเฟสใหม่ได้"
                     self.state["nodes"][t]["forced"] = msg
                 self.log(None, "กฎความปลอดภัยแทนคำสั่ง", t, msg)
             else:

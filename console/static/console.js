@@ -229,18 +229,21 @@ function renderRunbar() {
   const info = $("runinfo");
   info.hidden = !r.active;
   if (r.active) info.innerHTML = `ช่วง<b>${{ morning: "เช้า", midday: "กลางวัน", evening: "เย็น" }[r.scenario]}</b>
-      · ปริมาณรถ <b>${r.demand}</b> เท่า · seed <b>${r.seed}</b>`;
+      · ปริมาณรถ <b>${r.demand}</b> เท่า · seed <b>${r.seed}</b>`
+      + (r.started_by ? ` · เริ่มโดย <b>${esc(r.started_by)}</b>` : "");
   $("simclock").textContent = r.active || S.sim_time ? `${fmtTime(S.sim_time)} / ${fmtTime(r.sim_max)}` : "-";
   const cd = $("countdown");
   cd.hidden = !(r.active && r.decision_in != null && r.speed !== 0);
   if (!cd.hidden) cd.innerHTML = `ตัดสินใจรอบถัดไปใน <b>${Math.ceil(r.decision_in)}</b> วิ`;
   const sp = $("speed");
   if (document.activeElement !== sp) sp.value = String(r.speed);
-  sp.disabled = !can || !r.active;
-  $("pause").disabled = !can || !r.active;
+  // anyone may start a run when idle; a viewer may pace or stop only their own
+  const steer = r.active && (can || (S.me && r.started_by === S.me.username));
+  sp.disabled = !steer;
+  $("pause").disabled = !steer;
   $("pause").textContent = r.paused ? "เล่นต่อ" : "หยุดชั่วคราว";
-  $("stop").disabled = !can || !r.active;
-  $("startbtn").disabled = !can || r.active;
+  $("stop").disabled = !steer;
+  $("startbtn").disabled = r.active;
   const done = $("donebanner");
   done.hidden = r.active || !r.last_report;
   if (!done.hidden) done.innerHTML = `รอบล่าสุดจบแล้ว <a href="/report/${esc(r.last_report)}">ดูรายงานรอบ ${esc(r.last_report)}</a>`;

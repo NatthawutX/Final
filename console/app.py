@@ -14,7 +14,9 @@ import csv
 import io
 import os
 import threading
+import time
 from functools import wraps
+from urllib.parse import urlparse
 
 from flask import (Flask, Response, abort, jsonify, redirect, render_template, request,
                    session, url_for)
@@ -31,8 +33,27 @@ def create_app(bridge):
                 static_folder=os.path.join(HERE, "static"))
     app.secret_key = secret_key()
     app.logger.disabled = True
+    # Lax keeps the session cookie off cross-site POSTs (with the Origin check
+    # below, that is the CSRF defence: the API reads JSON from any body).
+    app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True)
     users = Users()
     bridge.users = users
+    failed = {}                       # (client, username) -> [count, first failure time]
+    MAX_FAILS, LOCK_S = 5, 600
+
+    def client_ip():
+        # behind a Cloudflare tunnel every request comes from localhost; the
+        # tunnel puts the real address in CF-Connecting-IP
+        if request.remote_addr in ("127.0.0.1", "::1"):
+            return request.headers.get("CF-Connecting-IP", request.remote_addr)
+        return request.remote_addr
+
+    @app.before_request
+    def same_origin_only():
+        if request.method == "POST":
+            origin = request.headers.get("Origin")
+            if origin and urlparse(origin).netloc != request.host:
+                abort(403)
 
     def current_user():
         name = session.get("user")
@@ -52,6 +73,11 @@ def create_app(bridge):
                 if not role_at_least(u["role"], role):
                     return (jsonify(ok=False, error="บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้"), 403) if api \
                         else abort(403)
+                # a first-start or admin-reset password must be changed before
+                # anything else - enforced here, not only in the page
+                if u.get("must_change") and f.__name__ != "account":
+                    return (jsonify(ok=False, error="ต้องเปลี่ยนรหัสผ่านก่อนใช้งาน"), 403) if api \
+                        else redirect(url_for("account"))
                 bridge.touch(u["username"])
                 return f(u, *a, **kw)
             return wrapper
@@ -76,13 +102,22 @@ def create_app(bridge):
         error = None
         if request.method == "POST":
             name = request.form.get("username", "").strip()
+            key = (client_ip(), name.lower())
+            n, since = failed.get(key, (0, 0.0))
+            if n >= MAX_FAILS and time.time() - since < LOCK_S:
+                error = "ใส่รหัสผ่านผิดหลายครั้ง กรุณารอ 10 นาทีแล้วลองใหม่"
+                return render_template("login.html", error=error), 429
             if users.check(name, request.form.get("password", "")):
+                failed.pop(key, None)
                 session.clear()
                 session["user"] = name
                 bridge.touch(name)
                 bridge.log(name, "เข้าสู่ระบบ")
                 nxt = request.args.get("next", "/")
-                return redirect(nxt if nxt.startswith("/") else "/")
+                return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
+            if n >= MAX_FAILS or time.time() - since >= LOCK_S:
+                n, since = 0, time.time()
+            failed[key] = (n + 1, since)
             error = "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"
         return render_template("login.html", error=error)
 
@@ -165,27 +200,30 @@ def create_app(bridge):
         s["layout_ready"] = bridge.layout is not None
         return jsonify(s)
 
+    # Runs: any signed-in user may start one when the simulation is idle (a
+    # viewer otherwise has nothing to watch); a viewer may stop or pace only a
+    # run they started. Signals stay operator-only below.
     @app.post("/api/run/start")
-    @need("operator")
+    @need("viewer")
     def api_start(me):
         return act(lambda: bridge.start_run(request.get_json(force=True) or {}, me["username"]))
 
     @app.post("/api/run/stop")
-    @need("operator")
+    @need("viewer")
     def api_stop(me):
-        return act(lambda: bridge.stop_run(me["username"]))
+        return act(lambda: bridge.stop_run(me["username"], me["role"]))
 
     @app.post("/api/run/speed")
-    @need("operator")
+    @need("viewer")
     def api_speed(me):
         return act(lambda: bridge.set_speed((request.get_json(force=True) or {}).get("speed"),
-                                            me["username"]))
+                                            me["username"], me["role"]))
 
     @app.post("/api/run/pause")
-    @need("operator")
+    @need("viewer")
     def api_pause(me):
         return act(lambda: bridge.set_pause((request.get_json(force=True) or {}).get("paused"),
-                                            me["username"]))
+                                            me["username"], me["role"]))
 
     @app.post("/api/junction/<tls>/mode")
     @need("operator")
@@ -291,9 +329,16 @@ def start_console(bridge, port):
     # one line per poll would bury the bridge's own progress output
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     app = create_app(bridge)
-    t = threading.Thread(
-        target=lambda: app.run(host="127.0.0.1", port=port, debug=False,
-                               use_reloader=False, threaded=True),
-        daemon=True)
+    # Loopback only, on purpose: to share the console, put a tunnel in front of
+    # it (console_share.ps1, Cloudflare) rather than opening a port.
+    try:
+        from waitress import serve        # a production WSGI server, if installed
+
+        def run():
+            serve(app, host="127.0.0.1", port=port, threads=8, _quiet=True)
+    except ImportError:
+        def run():
+            app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False, threaded=True)
+    t = threading.Thread(target=run, daemon=True)
     t.start()
     return t
