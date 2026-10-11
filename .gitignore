@@ -21,6 +21,8 @@ deploy_topology.json
 # content is edited by hand in Canva/PowerPoint afterwards, so the tracked copy
 # was never the one actually presented.
 slides_build.py
+slides_final.py
+final_presentation.pptx
 slides_figures.py
 progress_presentation.pptx
 
