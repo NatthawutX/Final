@@ -5,12 +5,21 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const MODE_TH = { ai: "AI ควบคุม", recommend: "AI แนะนำ", manual: "คนควบคุม" };
+// One name per thing, everywhere: the mode a junction is in, and who decided a step.
+const MODE_TH = { ai: "AI ควบคุม", recommend: "AI แนะนำ", manual: "สั่งเอง" };
+const MODE_HELP = {
+  ai: "AI เลือกเฟสเองทุก 15 วินาที",
+  recommend: "AI เสนอเฟสทุกรอบ กดยืนยันหรือเลือกเฟสอื่น ถ้าไม่กดทันเวลา ระบบใช้คำตอบของ AI",
+  manual: "คุณเลือกเฟสเอง คำสั่งค้างไว้จนกว่าจะเปลี่ยน กฎความปลอดภัยยังทำงานเหมือนเดิม",
+};
 const COLOR = { ai: "var(--ai)", recommend: "var(--rec)", manual: "var(--man)",
                 dead: "var(--dead)", waiting: "var(--wait)" };
 const SEV_TH = { crit: "วิกฤต", warn: "เตือน", info: "ข้อมูล" };
-const SRC_TH = { ai: "AI", operator: "คำสั่งของเจ้าหน้าที่", confirmed: "AI (เจ้าหน้าที่ยืนยัน)",
+const SRC_TH = { ai: "AI", operator: "คำสั่งของผู้สั่งการ", confirmed: "AI (ผู้สั่งการยืนยัน)",
                  fallback: "โหมดสำรอง (ค้างไฟเดิม)" };
+const STATUS_TH = { ok: "ทำงานปกติ", degraded: "ข้อมูลแยกข้างเคียงขาดหาย",
+                    dead: "ขาดการติดต่อ ใช้โหมดสำรอง", waiting: "รอเชื่อมต่อ" };
+const MAX_GREEN_S = 70;      // what sumo_env's 60 s counter means as real green (manual 5.1)
 
 let layout = null, S = null, selected = null, lastPanelKey = "", lastLogKey = "";
 
@@ -21,19 +30,62 @@ function fmtTime(sec) {
   return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-async function post(url, body) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-                               body: JSON.stringify(body || {}) });
-  let j = {};
-  try { j = await r.json(); } catch (e) { /* not json */ }
-  if (!r.ok || !j.ok) { alert(j.error || ("เกิดข้อผิดพลาด (" + r.status + ")")); return null; }
+// ------------------------------------------------------------ feedback
+
+function toast(html, kind = "") {
+  const t = document.createElement("div");
+  t.className = "toast " + kind;
+  t.innerHTML = html;
+  $("toasts").appendChild(t);
+  setTimeout(() => t.remove(), kind === "error" ? 7000 : 3500);
+}
+
+async function post(url, body, okMsg) {
+  let r, j = {};
+  try {
+    r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                           body: JSON.stringify(body || {}) });
+    j = await r.json();
+  } catch (e) { /* network or not json */ }
+  if (!r || !r.ok || !j.ok) {
+    toast(`<b>ทำรายการไม่สำเร็จ</b><br>${esc(j.error || "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง")}`, "error");
+    return null;
+  }
+  if (okMsg) toast(esc(okMsg));
   return j;
 }
 
 // ------------------------------------------------------------------- map
 
+// Mode is shown by shape as well as colour: circle = AI, diamond = AI recommends,
+// square = a person, cross = controller dead.
+function marker(kind, x, y, r, extra = "") {
+  const fill = COLOR[kind] || COLOR.ai;
+  const st = `fill="${fill}" stroke="#0d1116" stroke-width="${Math.max(2, r * 0.22)}" ${extra}`;
+  if (kind === "recommend")
+    return `<polygon points="${x},${y - r * 1.25} ${x + r * 1.25},${y} ${x},${y + r * 1.25} ${x - r * 1.25},${y}" ${st}/>`;
+  if (kind === "manual")
+    return `<rect x="${x - r}" y="${y - r}" width="${2 * r}" height="${2 * r}" rx="${r * 0.18}" ${st}/>`;
+  if (kind === "dead") {
+    const d = r * 0.55;
+    return `<circle cx="${x}" cy="${y}" r="${r}" ${st}/>` +
+      `<path d="M${x - d},${y - d}L${x + d},${y + d}M${x + d},${y - d}L${x - d},${y + d}" stroke="#2a0503" stroke-width="${r * 0.28}"/>`;
+  }
+  if (kind === "waiting")
+    return `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${fill}" stroke-width="${r * 0.3}"/>`;
+  return `<circle cx="${x}" cy="${y}" r="${r}" ${st}/>`;
+}
+
+function drawLegend() {
+  const item = (kind, label) =>
+    `<span><svg width="16" height="16" viewBox="0 0 16 16">${marker(kind, 8, 8, 5.5)}</svg>${label}</span>`;
+  $("legend").innerHTML = item("ai", "AI ควบคุม") + item("recommend", "AI แนะนำ") +
+    item("manual", "สั่งเอง") + item("dead", "ตัวควบคุมขาดการติดต่อ") +
+    `<span>ขนาดของสัญลักษณ์บอกจำนวนรถที่รอ วงกระพริบสีแดงคือแยกที่มีแจ้งเตือน</span>`;
+}
+
 function drawRoads() {
-  const [x0, y0, x1, y1] = layout.bounds, m = 120;
+  const [x0, y0, x1, y1] = layout.bounds, m = 140;
   const svg = $("map");
   svg.setAttribute("viewBox", `${x0 - m} ${-(y1 + m)} ${x1 - x0 + 2 * m} ${y1 - y0 + 2 * m}`);
   const roads = layout.roads.map((pts) =>
@@ -42,25 +94,50 @@ function drawRoads() {
                      stroke-linejoin="round">${roads}</g><g id="jns"></g>`;
 }
 
+let lastMapKey = "";
+// where a junction's label goes when the default (above) would collide
+const LABEL_SIDE = { "375495905": "right", "257287343": "left", "257287339": "below" };
+
 function drawJunctions() {
   if (!layout || !S) return;
   const alertTls = new Set(S.alerts.filter((a) => a.sev !== "info").map((a) => a.tls));
+  // redraw only when something on the map changed, so a click or keyboard
+  // focus on a junction is not lost to the once-a-second poll
+  const mapKey = JSON.stringify([selected, S.run.active, [...alertTls].sort(),
+    layout.order.map((t) => { const n = S.nodes[t] || {}; return [n.mode, n.status, n.total_queue]; })]);
+  if (mapKey === lastMapKey) return;
+  lastMapKey = mapKey;
+  const focused = document.activeElement && document.activeElement.closest &&
+                  document.activeElement.closest(".jn") ? document.activeElement.dataset.tls : null;
   let g = "";
   for (const tls of layout.order) {
     const J = layout.junctions[tls], n = S.nodes[tls] || {};
-    const status = n.status === "dead" ? "dead" : (n.status === "waiting" ? "waiting" : null);
-    const fill = status ? COLOR[status] : COLOR[n.mode || "ai"];
-    const r = 34 + Math.min(70, Math.sqrt(n.total_queue || 0) * 14);
-    const sel = tls === selected;
-    g += `<g class="jn" data-tls="${tls}" tabindex="0" role="button" aria-label="${esc(J.label)}">`;
+    const kind = n.status === "dead" ? "dead" : (n.status === "waiting" ? "waiting" : (n.mode || "ai"));
+    const r = 40 + Math.min(60, Math.sqrt(n.total_queue || 0) * 12);
+    const x = J.x, y = -J.y;
+    g += `<g class="jn" data-tls="${tls}" tabindex="0" role="button"
+             aria-label="${esc(J.label)} ${MODE_TH[n.mode || "ai"]} รถรอ ${n.total_queue || 0} คัน">`;
     if (alertTls.has(tls))
-      g += `<circle class="alertring" cx="${J.x}" cy="${-J.y}" r="${r + 30}" fill="none"
-               stroke="var(--crit)" stroke-width="12"/>`;
-    if (sel) g += `<circle cx="${J.x}" cy="${-J.y}" r="${r + 16}" fill="none" stroke="#fff" stroke-width="8"/>`;
-    g += `<circle cx="${J.x}" cy="${-J.y}" r="${r}" fill="${fill}" stroke="#0d1116" stroke-width="8"/>`;
-    g += `<text x="${J.x}" y="${-J.y - r - 26}" text-anchor="middle">${esc(J.label)}${n.total_queue ? " · " + n.total_queue : ""}</text></g>`;
+      g += `<circle class="alertring" cx="${x}" cy="${y}" r="${r * 1.35 + 26}" fill="none" stroke="var(--crit)" stroke-width="12"/>`;
+    if (tls === selected)
+      g += `<circle cx="${x}" cy="${y}" r="${r * 1.35 + 12}" fill="none" stroke="#fff" stroke-width="8"/>`;
+    g += marker(kind, x, y, r);
+    // labels go above the marker, except where junctions sit close together
+    const side = LABEL_SIDE[tls] || "above";
+    let lx = x, ly = y - r * 1.3 - 86, anchor = "middle";
+    if (side === "right") { lx = x + r * 1.4 + 24; ly = y - 6; anchor = "start"; }
+    if (side === "left") { lx = x - r * 1.4 - 24; ly = y - 6; anchor = "end"; }
+    if (side === "below") { ly = y + r * 1.4 + 70; }
+    g += `<text x="${lx}" y="${ly}" text-anchor="${anchor}">${esc(J.label)}</text>`;
+    if (S.run.active || n.total_queue)
+      g += `<text class="q" x="${lx}" y="${ly + 70}" text-anchor="${anchor}">รอ ${n.total_queue || 0} คัน</text>`;
+    g += `</g>`;
   }
   $("jns").innerHTML = g;
+  if (focused) {
+    const el = $("jns").querySelector(`[data-tls="${focused}"]`);
+    if (el) el.focus();
+  }
 }
 
 $("map").addEventListener("click", (e) => {
@@ -82,82 +159,162 @@ function select(tls) {
   render();
 }
 
+// --------------------------------------------- movement glyph per phase
+
+// Thailand drives on the left. For a vehicle heading h (screen coords, y down)
+// its left is (h.y, -h.x) and its right is (-h.y, h.x).
+const FROM = { "เหนือ": [0, 1], "ใต้": [0, -1], "ตะวันออก": [-1, 0], "ตะวันตก": [1, 0] };
+let glyphN = 0;
+
+function glyph(movements, on) {
+  const c = 27, L = 20, col = on ? "var(--go)" : "var(--dim)", id = "ah" + (glyphN++);
+  let p = "";
+  for (const m of movements) {
+    const h = FROM[m.from];
+    if (!h) continue;
+    const left = [h[1], -h[0]], right = [-h[1], h[0]];
+    const sx = c - h[0] * L + left[0] * 5, sy = c - h[1] * L + left[1] * 5;
+    const ex = c - h[0] * 26 + left[0] * 5, ey = c - h[1] * 26 + left[1] * 5;
+    p += `<path d="M${ex},${ey}L${sx},${sy}" stroke-width="4"/><circle cx="${ex}" cy="${ey}" r="2.6" fill="${col}" stroke="none"/>`;
+    for (const t of m.turns) {
+      let e = null;
+      if (t === "ตรง") e = [c + h[0] * L + left[0] * 5, c + h[1] * L + left[1] * 5];
+      else if (t.startsWith("เลี้ยวซ้าย") || t === "ซ้ายเฉียง") e = [c + left[0] * L, c + left[1] * L];
+      else if (t.startsWith("เลี้ยวขวา") || t === "ขวาเฉียง") e = [c + right[0] * L, c + right[1] * L];
+      if (e) p += `<path d="M${sx},${sy} Q${c + left[0] * 5},${c + left[1] * 5} ${e[0]},${e[1]}" marker-end="url(#${id})"/>`;
+      else if (t === "กลับรถ")
+        p += `<path d="M${sx},${sy} Q${c + right[0] * 4},${c + right[1] * 4} ${c - h[0] * L + right[0] * 5},${c - h[1] * L + right[1] * 5}" marker-end="url(#${id})"/>`;
+    }
+  }
+  return `<svg class="glyph" width="54" height="54" viewBox="0 0 54 54" aria-hidden="true">
+    <defs><marker id="${id}" markerWidth="6" markerHeight="6" refX="4" refY="3" orient="auto">
+      <path d="M0,0L6,3L0,6z" fill="${col}"/></marker></defs>
+    <rect x="17" y="1" width="20" height="52" rx="3" fill="var(--map)"/><rect x="1" y="17" width="52" height="20" rx="3" fill="var(--map)"/>
+    <g fill="none" stroke="${col}" stroke-width="2.6" stroke-linecap="round">${p}</g></svg>`;
+}
+
 // ------------------------------------------------------- junction panel
 
+// The countdown is NOT part of the key: re-rendering the panel every second
+// would swap the buttons out from under a click. Timers update in place.
 function panelKey(tls) {
   const n = S.nodes[tls];
-  return JSON.stringify([tls, n, S.run.active]);
+  return JSON.stringify([tls, n, S.run.active, S.run.paused, S.run.speed]);
+}
+
+function idlePanel() {
+  const can = window.CAN_OPERATE;
+  const who = window.ROLE === "viewer"
+    ? "บัญชีผู้ดูเริ่มรอบและหยุดรอบของตัวเองได้ แต่สั่งไฟไม่ได้ การสั่งไฟต้องใช้บัญชีผู้สั่งการ"
+    : "เมื่อรอบเริ่ม คลิกแยกบนแผนที่เพื่อเปลี่ยนเป็นโหมด AI แนะนำ หรือสั่งเอง";
+  return `<div class="idle"><h3>ยังไม่มีรอบจำลองที่กำลังรัน</h3>
+    <p>ตอนนี้ไฟทั้ง 10 แยกยังไม่ทำงาน เริ่มรอบเพื่อดู AI คุมไฟบนโครงข่ายจริงที่จำลองไว้</p>
+    <ol><li>กด <b>เริ่มรอบใหม่</b> แล้วเลือกช่วงเวลาและปริมาณรถ</li>
+        <li>เลือกแยกบนแผนที่ เพื่อดูเฟสไฟ รถที่รอ และสิ่งที่ AI เลือก</li>
+        <li>เมื่อจบรอบ ระบบสร้างรายงานผลให้เอง</li></ol>
+    <p>${who}</p>
+    <button class="primary" id="idlestart">เริ่มรอบใหม่</button></div>`;
+}
+
+function timerRow(id, label) {
+  return `<div class="timer" id="${id}"><span>${label}</span>
+    <span class="track"><i></i></span><b></b></div>`;
+}
+
+function setTimer(id, left, total) {
+  const el = $(id);
+  if (!el) return;
+  const pct = Math.max(0, Math.min(100, 100 * left / total));
+  el.classList.toggle("soon", left <= 5);
+  el.querySelector("i").style.width = pct.toFixed(0) + "%";
+  el.querySelector("b").textContent = `${Math.max(0, Math.ceil(left))} วิ`;
+}
+
+function updateTimers() {
+  if (!S || !S.run.active || !selected) return;
+  const n = S.nodes[selected] || {};
+  const dIn = S.run.decision_in, period = S.run.speed ? 15 / S.run.speed : 0;
+  if (dIn != null && period) setTimer("t-answer", dIn, period);
+  const greenFor = S.sim_time > 0 ? (n.time_since || 0) + 10 : 0;
+  setTimer("t-maxgreen", MAX_GREEN_S - greenFor, MAX_GREEN_S);
 }
 
 function renderPanel() {
   const box = $("jpanel");
-  if (!selected || !layout) return;
+  if (!layout) return;
+  if (!S.run.active) {
+    const key = "idle:" + S.run.last_report;
+    if (key === lastPanelKey) return;
+    lastPanelKey = key;
+    box.innerHTML = idlePanel();
+    $("idlestart").addEventListener("click", openStart);
+    return;
+  }
+  if (!selected) return;
   const key = panelKey(selected);
   if (key === lastPanelKey) return;
   lastPanelKey = key;
 
   const tls = selected, J = layout.junctions[tls], n = S.nodes[tls] || {};
   const can = window.CAN_OPERATE, mode = n.mode || "ai";
-  const statusTh = { ok: "ทำงานปกติ", degraded: "ข้อมูลจากแยกข้างเคียงขาดหาย",
-                     dead: "ขาดการติดต่อ (โหมดสำรอง)", waiting: "รอเชื่อมต่อ" }[n.status] || "-";
   // sumo_env's counter restarts at 0 on a switch, but by the next decision the
   // new green has already run its 10 s minimum; show the real duration.
-  const since = n.time_since || 0;
-  const greenFor = S.sim_time > 0 ? since + 10 : 0;
-  const probs = n.probs || [];
+  const greenFor = S.sim_time > 0 ? (n.time_since || 0) + 10 : 0;
+  // a dead controller proposes nothing: the "action" is the fallback holding the green
+  const aiUp = n.status !== "dead";
+  const probs = aiUp ? (n.probs || []) : [];
   const served = n.served || [];
   const laneQ = {};
   (J.lanes || []).forEach((ln, i) => { laneQ[ln.id] = (n.queues || [])[i] || 0; });
 
-  let h = `<div class="jhead"><h3>${esc(J.label)}</h3><span class="mono">${esc(tls)}</span>
+  let h = `<div class="jhead"><h3>${esc(J.label)}</h3><span class="sub">รหัส ${esc(tls)}</span>
            ${J.surveyed ? '<span class="tag">นับรถจริงภาคสนาม</span>' : ""}
            <span class="tag">${J.n_green} เฟส</span></div>`;
 
-  h += `<div class="modes" role="group" aria-label="โหมดควบคุม">` +
+  h += `<div class="modes" role="group" aria-label="โหมดควบคุมของแยกนี้">` +
        ["ai", "recommend", "manual"].map((m) =>
          `<button class="m-${m} ${mode === m ? "on" : ""}" data-mode="${m}" ${can ? "" : "disabled"}
                   aria-pressed="${mode === m}">${MODE_TH[m]}</button>`).join("") + `</div>`;
+  h += `<p class="modehelp">${MODE_HELP[mode]}${!can ? " (บัญชีผู้ดูเปลี่ยนโหมดไม่ได้)" : ""}</p>`;
 
   h += `<div class="facts">
     <div class="fact"><div class="k">เฟสที่เขียวอยู่</div><div class="v">เฟส ${(n.phase ?? 0) + 1}</div></div>
     <div class="fact"><div class="k">เขียวมาแล้ว</div><div class="v">${Math.round(greenFor)} วินาที</div></div>
-    <div class="fact"><div class="k">ตัวควบคุม AI</div><div class="v" style="font-size:13.5px">${statusTh}</div></div>
+    <div class="fact"><div class="k">ตัวควบคุม AI</div><div class="v ${n.status === "dead" ? "bad" : ""}" style="font-size:14px">${STATUS_TH[n.status] || "-"}</div></div>
   </div>`;
 
+  if (mode === "recommend" && S.run.speed && !S.run.paused)
+    h += timerRow("t-answer", "เวลาตอบรอบนี้");
   if (mode === "manual")
-    h += `<p class="note">คุณควบคุมแยกนี้ คำสั่งมีผลที่การตัดสินใจรอบถัดไป (ทุก 15 วินาทีจำลอง) และเปลี่ยนเฟสผ่านไฟเหลือง 5 วินาทีเสมอ
-          ถ้าค้างเฟสเดิมไว้ ระบบจะเปลี่ยนให้เองเมื่อเขียวต่อเนื่องถึงเพดานราว 70 วินาที
-          (เขียวขั้นต่ำ 10 + ต่อได้อีก 4 รอบ · เหลืออีกราว ${Math.max(0, 70 - Math.round(greenFor))} วินาที)
-          หรือเมื่อมีเฟสอื่นไม่ได้เขียวนานเกิน 180 วินาที</p>`;
-  else if (mode === "recommend")
-    h += `<p class="note">AI เสนอเฟสทุกรอบ กด "ยืนยัน" หรือเลือกเฟสอื่นแทน ถ้าไม่กดภายในรอบ ระบบใช้คำตอบของ AI</p>`;
-  if (n.owner && mode !== "ai") h += `<p class="note">ผู้ควบคุม: <b>${esc(n.owner)}</b></p>`;
-  if (n.forced) h += `<div class="forced">${esc(n.forced)}</div>`;
-  if (n.source) h += `<p class="note">รอบล่าสุดใช้: <b>${SRC_TH[n.source] || n.source}</b></p>`;
+    h += timerRow("t-maxgreen", "เขียวต่อได้อีก ก่อนระบบเปลี่ยนให้");
+  if (n.owner && mode !== "ai") h += `<p class="note">ผู้สั่งการที่คุมแยกนี้: <b>${esc(n.owner)}</b></p>`;
+  if (n.forced) h += `<div class="forced" role="status">${esc(n.forced)}</div>`;
 
   h += `<div class="phases">`;
   J.phases.forEach((ph, i) => {
     const green = i === n.phase;
-    const proposed = mode === "recommend" && i === n.ai_action;
     const target = mode === "manual" && i === n.target;
     const pending = mode === "recommend" && i === n.pending;
+    const proposed = aiUp && mode === "recommend" && i === n.ai_action && !pending;
     const q = ph.lanes.reduce((a, ln) => a + (laneQ[ln] || 0), 0);
-    const moves = ph.movements.map((m) => `<div class="mv">จาก<b>${m.from}</b>: ${m.turns.join(" ")}</div>`).join("")
+    const moves = ph.movements.map((m) => `<div class="mv">จาก<b>${m.from}</b> ${m.turns.join(" ")}</div>`).join("")
                || `<div class="mv">-</div>`;
     let chips = "";
-    if (i === n.ai_action) chips += `<span class="chip ai">AI${probs[i] != null ? " " + Math.round(probs[i] * 100) + "%" : ""}</span> `;
+    if (aiUp && i === n.ai_action) chips += `<span class="chip ai">AI เลือก${probs[i] != null ? " " + Math.round(probs[i] * 100) + "%" : ""}</span>`;
     if (pending || target) chips += `<span class="chip me">คำสั่งคุณ</span>`;
     let btn = "";
     if (can && mode === "manual")
-      btn = `<button data-phase="${i}" ${target ? "disabled" : ""}>${green && !target ? "ค้างเฟสนี้" : (target ? "กำลังใช้คำสั่งนี้" : "เปิดเขียวเฟสนี้")}</button>`;
+      btn = `<button class="full" data-phase="${i}" ${target ? "disabled" : ""}>${target ? "กำลังใช้คำสั่งนี้" : (green ? "ค้างเฟสนี้" : "เปิดเขียวเฟสนี้")}</button>`;
     else if (can && mode === "recommend")
-      btn = i === n.ai_action ? `<button data-phase="${i}" class="primary">ยืนยันตาม AI</button>`
-                              : `<button data-phase="${i}">เลือกเฟสนี้แทน</button>`;
-    h += `<div class="phase ${green ? "green" : ""} ${target || pending ? "target" : ""} ${proposed && !pending ? "proposed" : ""}">
-      <div class="ph"><span><span class="light ${green ? "on" : ""}"></span>เฟส ${i + 1}</span><span>${chips}</span></div>
-      ${moves}
-      <div class="mv">รถรอ <b>${q}</b> คัน · ไม่ได้เขียวมา <b>${green ? 0 : (served[i] ?? 0)}</b> วิ</div>
-      ${probs.length ? `<div class="bar" title="ความมั่นใจของ AI"><i style="width:${Math.round((probs[i] || 0) * 100)}%"></i></div>` : ""}
+      btn = i === n.ai_action ? `<button class="full primary" data-phase="${i}">ยืนยันตาม AI</button>`
+                              : `<button class="full" data-phase="${i}">เลือกเฟสนี้แทน</button>`;
+    h += `<div class="phase ${green ? "green" : ""} ${target || pending ? "target" : ""} ${proposed ? "proposed" : ""}">
+      <div class="ph"><span><span class="light ${green ? "on" : ""}" ${green ? 'role="img" aria-label="เขียวอยู่"' : ""}></span>เฟส ${i + 1}</span><span>${chips}</span></div>
+      ${glyph(ph.movements, green)}
+      <div>${moves}</div>
+      <div class="mv">รถรอ <b>${q}</b> คัน</div>
+      <div class="mv full">ไม่ได้เขียวมา <b>${green ? 0 : (served[i] ?? 0)}</b> วินาที</div>
+      ${probs.length ? `<div class="bar full" title="ความมั่นใจของ AI ต่อเฟสนี้"><i style="width:${Math.round((probs[i] || 0) * 100)}%"></i></div>` : ""}
       ${btn}</div>`;
   });
   h += `</div>`;
@@ -166,20 +323,23 @@ function renderPanel() {
   (J.lanes || []).forEach((ln) => { sides[ln.from] = (sides[ln.from] || 0) + (laneQ[ln.id] || 0); });
   h += `<div class="approaches">` + Object.entries(sides).map(([s, q]) =>
          `<span class="approach">ขาเข้าจาก${s} <b>${q}</b> คัน</span>`).join("") + `</div>`;
-  if (probs.length) h += `<p class="note">แถบสีส้ม = ความมั่นใจของ AI ต่อแต่ละเฟส (ค่าจากโมเดลจริง)
-                          บอกว่า AI เห็นอะไรและมั่นใจแค่ไหน ไม่ใช่คำอธิบายการคิดภายในโมเดล</p>`;
+  if (n.source) h += `<p class="note">รอบที่แล้วใช้: <b>${SRC_TH[n.source] || n.source}</b></p>`;
+  if (probs.length) h += `<p class="note">แถบสีน้ำเงินในแต่ละเฟสคือความมั่นใจของ AI (ค่าจากโมเดลจริง)
+                          บอกว่า AI มั่นใจแค่ไหน ไม่ใช่คำอธิบายเหตุผลของโมเดล</p>`;
   if (window.IS_ADMIN && n.pid && n.status !== "dead")
     h += `<p style="margin:10px 0 0"><button class="danger" id="killbtn">ปิดตัวควบคุม AI ของแยกนี้ (ทดสอบความทนทาน)</button></p>`;
 
   box.innerHTML = h;
   box.querySelectorAll("[data-mode]").forEach((b) =>
-    b.addEventListener("click", () => post(`/api/junction/${tls}/mode`, { mode: b.dataset.mode }).then(tick)));
+    b.addEventListener("click", () => post(`/api/junction/${tls}/mode`, { mode: b.dataset.mode },
+                                          `${J.label}: เปลี่ยนเป็น${MODE_TH[b.dataset.mode]}`).then(tick)));
   box.querySelectorAll("[data-phase]").forEach((b) =>
-    b.addEventListener("click", () => post(`/api/junction/${tls}/phase`, { phase: +b.dataset.phase }).then(tick)));
+    b.addEventListener("click", () => post(`/api/junction/${tls}/phase`, { phase: +b.dataset.phase },
+                                           `${J.label}: ส่งคำสั่งเฟส ${+b.dataset.phase + 1} มีผลในการตัดสินใจรอบถัดไป`).then(tick)));
   const kb = $("killbtn");
   if (kb) kb.addEventListener("click", () => {
-    if (confirm(`ปิดโปรเซสตัวควบคุม AI ของ ${J.label}?\nแยกนี้จะเข้าโหมดสำรอง (ค้างไฟเดิม) ส่วนแยกอื่นทำงานต่อ`))
-      post(`/api/kill/${tls}`).then(tick);
+    if (confirm(`ปิดโปรเซสตัวควบคุม AI ของ ${J.label}?\nแยกนี้จะเข้าโหมดสำรอง (ค้างไฟเดิม) ส่วนแยกอื่นทำงานต่อ\nตัวควบคุมที่ปิดแล้วจะไม่กลับมาจนกว่าจะเปิดระบบใหม่`))
+      post(`/api/kill/${tls}`, {}, `ปิดตัวควบคุมของ ${J.label} แล้ว`).then(tick);
   });
 }
 
@@ -187,10 +347,13 @@ function renderPanel() {
 
 function renderAlerts() {
   const box = $("alerts");
-  if (!S.alerts.length) { box.innerHTML = `<div class="empty">ไม่มีแจ้งเตือน</div>`; return; }
+  if (!S.alerts.length) {
+    box.innerHTML = `<div class="empty">${S.run.active ? "ไม่มีแจ้งเตือน" : "แจ้งเตือนจะขึ้นที่นี่ระหว่างรอบจำลอง"}</div>`;
+    return;
+  }
   box.innerHTML = S.alerts.map((a) =>
-    `<div class="alert" data-tls="${a.tls}"><span class="sev ${a.sev}">${SEV_TH[a.sev]}</span>
-       <span><b>${esc(a.label)}</b> ${esc(a.msg)} <span class="mono">ตั้งแต่ ${fmtTime(a.first)}</span></span></div>`).join("");
+    `<button class="alert" data-tls="${a.tls}"><span class="sev ${a.sev}">${SEV_TH[a.sev]}</span>
+       <span><b>${esc(a.label)}</b> ${esc(a.msg)}</span><span class="when">ตั้งแต่ ${fmtTime(a.first)}</span></button>`).join("");
   box.querySelectorAll(".alert").forEach((el) => el.addEventListener("click", () => select(el.dataset.tls)));
 }
 
@@ -198,10 +361,13 @@ function renderLog() {
   const key = S.audit.length + ":" + (S.audit.length ? S.audit[S.audit.length - 1].wall : "");
   if (key === lastLogKey) return;
   lastLogKey = key;
-  const rows = S.audit.slice().reverse().map((a) =>
-    `<tr><td class="t">${fmtTime(a.sim_time)}</td><td>${esc(a.user)}</td><td>${esc(a.label)}</td>
-         <td>${esc(a.event)}${a.detail ? ` <span style="color:var(--dim)">${esc(a.detail)}</span>` : ""}</td></tr>`);
-  $("log").innerHTML = rows.length ? `<table>${rows.join("")}</table>` : `<div class="empty">ยังไม่มีรายการ</div>`;
+  const rows = S.audit.slice().reverse().map((a) => {
+    const sys = a.user === "ระบบ" || a.event === "เข้าสู่ระบบ" || a.event === "ออกจากระบบ";
+    return `<tr class="${sys ? "sys" : ""}"><td class="t">${fmtTime(a.sim_time)}</td><td>${esc(a.user)}</td><td>${esc(a.label)}</td>
+         <td>${esc(a.event)}${a.detail ? ` <span style="color:var(--dim)">${esc(a.detail)}</span>` : ""}</td></tr>`;
+  });
+  $("log").innerHTML = rows.length ? `<table>${rows.join("")}</table>`
+    : `<div class="empty">ทุกคำสั่งของผู้สั่งการ และทุกครั้งที่กฎความปลอดภัยแทนคำสั่ง จะถูกบันทึกที่นี่</div>`;
 }
 
 function renderChart() {
@@ -225,16 +391,19 @@ function renderChart() {
 
 function renderRunbar() {
   const r = S.run, can = window.CAN_OPERATE;
-  $("runstate").textContent = r.active ? (r.paused ? "หยุดชั่วคราว" : "กำลังจำลอง") : "ไม่มีรอบที่กำลังรัน";
+  const rs = $("runstate");
+  rs.className = "runstate" + (r.active ? (r.paused ? " paused" : " live") : "");
+  $("runstate-t").textContent = r.active ? (r.paused ? "หยุดชั่วคราว" : "กำลังจำลอง") : "ไม่มีรอบที่กำลังรัน";
   const info = $("runinfo");
   info.hidden = !r.active;
-  if (r.active) info.innerHTML = `ช่วง<b>${{ morning: "เช้า", midday: "กลางวัน", evening: "เย็น" }[r.scenario]}</b>
-      · ปริมาณรถ <b>${r.demand}</b> เท่า · seed <b>${r.seed}</b>`
-      + (r.started_by ? ` · เริ่มโดย <b>${esc(r.started_by)}</b>` : "");
-  $("simclock").textContent = r.active || S.sim_time ? `${fmtTime(S.sim_time)} / ${fmtTime(r.sim_max)}` : "-";
+  if (r.active) info.innerHTML =
+      `<span>ช่วงเวลา<b>${{ morning: "เช้า", midday: "กลางวัน", evening: "เย็น" }[r.scenario]}</b></span>` +
+      `<span>ปริมาณรถ<b>${r.demand} เท่า</b></span><span>seed<b>${r.seed}</b></span>` +
+      (r.started_by ? `<span>เริ่มโดย<b>${esc(r.started_by)}</b></span>` : "");
+  $("simclock").textContent = r.active || S.sim_time ? `${fmtTime(S.sim_time)} จาก ${fmtTime(r.sim_max)}` : "-";
   const cd = $("countdown");
   cd.hidden = !(r.active && r.decision_in != null && r.speed !== 0);
-  if (!cd.hidden) cd.innerHTML = `ตัดสินใจรอบถัดไปใน <b>${Math.ceil(r.decision_in)}</b> วิ`;
+  if (!cd.hidden) cd.innerHTML = `ตัดสินใจรอบถัดไปใน<b>${Math.ceil(r.decision_in)} วิ</b>`;
   const sp = $("speed");
   if (document.activeElement !== sp) sp.value = String(r.speed);
   // anyone may start a run when idle; a viewer may pace or stop only their own
@@ -244,64 +413,77 @@ function renderRunbar() {
   $("pause").textContent = r.paused ? "เล่นต่อ" : "หยุดชั่วคราว";
   $("stop").disabled = !steer;
   $("startbtn").disabled = r.active;
+  $("startbtn").title = r.active ? "มีรอบที่กำลังรันอยู่ เริ่มรอบใหม่ได้เมื่อรอบนี้จบ" : "";
   const done = $("donebanner");
   done.hidden = r.active || !r.last_report;
-  if (!done.hidden) done.innerHTML = `รอบล่าสุดจบแล้ว <a href="/report/${esc(r.last_report)}">ดูรายงานรอบ ${esc(r.last_report)}</a>`;
+  if (!done.hidden) {
+    const id = r.last_report;   // YYYYMMDD-HHMMSS, when the run started
+    const when = `${id.slice(6, 8)}/${id.slice(4, 6)}/${id.slice(0, 4)} ${id.slice(9, 11)}:${id.slice(11, 13)}`;
+    done.innerHTML = `รอบล่าสุดจบแล้ว <a href="/report/${esc(id)}">เปิดรายงานของรอบที่เริ่มเมื่อ ${esc(when)}</a>`;
+  }
 }
 
 function renderKpis() {
   const nodes = Object.values(S.nodes);
   const live = nodes.filter((n) => n.status === "ok" || n.status === "degraded").length;
-  $("k-live").innerHTML = `${live}<small> / ${S.expected}</small>`;
-  $("k-queue").textContent = S.metrics.total_queue ?? "-";
-  $("k-veh").textContent = S.running_vehicles ?? "-";
-  $("k-delay").innerHTML = `${(S.metrics.delay_veh_h || 0).toFixed(1)}<small> ชม.-คัน</small>`;
-  $("k-human").textContent = nodes.filter((n) => n.mode && n.mode !== "ai").length;
+  $("k-live").innerHTML = `${live}<small>จาก ${S.expected}</small>`;
+  $("k-queue").innerHTML = `${S.metrics.total_queue ?? "-"}<small>คัน</small>`;
+  $("k-veh").innerHTML = `${S.running_vehicles ?? "-"}<small>คัน</small>`;
+  $("k-delay").innerHTML = `${(S.metrics.delay_veh_h || 0).toFixed(1)}<small>คัน-ชั่วโมง</small>`;
+  $("k-human").innerHTML = `${nodes.filter((n) => n.mode && n.mode !== "ai").length}<small>แยก</small>`;
   $("k-alerts").textContent = S.alerts.length;
+  $("k-alerts-box").classList.toggle("alerting", S.alerts.some((a) => a.sev !== "info"));
 }
 
 // --------------------------------------------------------------- loop
 
 function render() {
   if (!S) return;
-  renderRunbar(); renderKpis(); drawJunctions(); renderPanel(); renderAlerts(); renderLog(); renderChart();
+  renderRunbar(); renderKpis(); drawJunctions(); renderPanel(); updateTimers(); renderAlerts(); renderLog(); renderChart();
 }
 
 async function tick() {
   try {
     const r = await fetch("/api/state");
     if (r.status === 401) { location.href = "/login"; return; }
+    if (r.status === 403) { location.href = "/account"; return; }   // password must be changed first
     S = await r.json();
     if (!layout && S.layout_ready) {
       layout = await (await fetch("/api/layout")).json();
-      drawRoads();
+      drawRoads(); drawLegend();
       const fromHash = decodeURIComponent(location.hash.slice(1));
       if (!selected) selected = layout.junctions[fromHash] ? fromHash : layout.order[0];
     }
     render();
   } catch (e) {
-    $("runstate").textContent = "ขาดการเชื่อมต่อกับเซิร์ฟเวอร์";
+    $("runstate-t").textContent = "ขาดการเชื่อมต่อกับเซิร์ฟเวอร์ กำลังลองใหม่";
+    $("runstate").className = "runstate";
   }
 }
 
 // ------------------------------------------------------------ controls
 
+function openStart() { $("starterr").textContent = ""; $("startdlg").showModal(); }
+
 $("speed").addEventListener("change", (e) => post("/api/run/speed", { speed: +e.target.value }).then(tick));
 $("pause").addEventListener("click", () => post("/api/run/pause", { paused: !S.run.paused }).then(tick));
 $("stop").addEventListener("click", () => {
-  if (confirm("จบรอบนี้ก่อนครบเวลา?\nรายงานจะถูกสร้างจากข้อมูลเท่าที่จำลองไปแล้ว และเทียบกับผลอ้างอิงไม่ได้"))
-    post("/api/run/stop").then(tick);
+  if (confirm("จบรอบนี้ก่อนครบเวลา?\nรายงานจะคิดจากช่วงที่จำลองไปแล้ว และเทียบกับผลอ้างอิงไม่ได้"))
+    post("/api/run/stop", {}, "สั่งจบรอบแล้ว กำลังสร้างรายงาน").then(tick);
 });
-$("startbtn").addEventListener("click", () => { $("starterr").textContent = ""; $("startdlg").showModal(); });
+$("startbtn").addEventListener("click", openStart);
 $("startcancel").addEventListener("click", () => $("startdlg").close());
 $("startform").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   let seed = f.get("seed");
   if (seed === "random") seed = 20000 + Math.floor(Math.random() * 1e9);
-  const j = await post("/api/run/start", { scenario: +f.get("scenario"), demand: f.get("demand"),
-                                           seed: +seed, speed: +f.get("speed") });
-  if (j) { $("startdlg").close(); tick(); }
+  const r = await fetch("/api/run/start", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scenario: +f.get("scenario"), demand: f.get("demand"), seed: +seed, speed: +f.get("speed") }) });
+  let j = {};
+  try { j = await r.json(); } catch (err) { /* not json */ }
+  if (r.ok && j.ok) { $("startdlg").close(); toast("เริ่มรอบแล้ว ระบบกำลังเปิดการจำลอง"); tick(); }
+  else $("starterr").textContent = j.error || "เริ่มรอบไม่สำเร็จ";   // errors stay inside the dialog
 });
 
 tick();

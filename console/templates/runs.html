@@ -1,19 +1,23 @@
 {% extends "base.html" %}
-{% block title %}รายงานย้อนหลัง · ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
+{% block title %}รายงานย้อนหลัง | ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
+{% macro when(id) %}{{ id[6:8] }}/{{ id[4:6] }}/{{ id[0:4] }} {{ id[9:11] }}:{{ id[11:13] }}{% endmacro %}
 {% block body %}
 <main><div class="wrap panel">
-  <h1 style="font-size:20px;margin:2px 0 10px">รายงานย้อนหลัง</h1>
+  <h1 style="font-size:20px;margin:2px 0 4px">รายงานย้อนหลัง</h1>
+  <p class="note" style="margin-top:0">ทุกรอบที่จบแล้ว ใหม่สุดอยู่บน คลิกวันเวลาเพื่อเปิดรายงานของรอบนั้น</p>
   {% if runs %}
   <table class="data">
-    <tr><th>รอบ</th><th>ช่วงเวลา</th><th class="n">ปริมาณรถ</th><th class="n">seed</th><th>เริ่มโดย</th>
-        <th>ครบเวลา</th><th class="n">คำสั่งจากเจ้าหน้าที่</th><th>ตรวจซ้ำกับผล AI</th></tr>
+    <tr><th>เริ่มรอบเมื่อ</th><th>ช่วงเวลา</th><th class="n">ปริมาณรถ</th><th class="n">seed</th><th>เริ่มโดย</th>
+        <th>จบอย่างไร</th><th class="n">คำสั่งจากผู้สั่งการ</th><th>ตรงกับผล AI ที่รายงานไว้</th></tr>
     {% for r in runs %}
-    <tr><td><a href="/report/{{ r.id }}">{{ r.id }}</a></td><td>ช่วง{{ r.scenario_th }}</td>
-        <td class="n">{{ r.demand }}</td><td class="n">{{ r.seed }}</td><td>{{ r.started_by }}</td>
-        <td>{{ 'ครบ' if r.completed else 'จบก่อน' }}</td><td class="n">{{ r.n_commands }}</td>
-        <td>{% if r.reproduces_ai %}<span class="yes">ตรงทุกตัวเลข</span>{% elif r.reproduces_ai is sameas false %}<span class="no">ไม่ตรง</span>{% else %}-{% endif %}</td></tr>
+    <tr><td><a href="/report/{{ r.id }}">{{ when(r.id) }}</a></td><td>ช่วง{{ r.scenario_th }}</td>
+        <td class="n">{{ r.demand }} เท่า</td><td class="n">{{ r.seed }}</td><td>{{ r.started_by }}</td>
+        <td>{{ 'ครบชั่วโมง' if r.completed else 'จบก่อนเวลา' }}</td><td class="n">{{ r.n_commands }}</td>
+        <td>{% if r.reproduces_ai %}<span class="yes">ตรงทุกตัวเลข</span>
+            {% elif r.reproduces_ai is sameas false %}<span class="no">ไม่ตรง ควรตรวจสอบ</span>
+            {% else %}<span class="sub" title="ตรวจเฉพาะรอบที่ไม่มีใครสั่ง ใช้ seed 10001–10008 และรันจนครบชั่วโมง">ไม่ได้ตรวจ</span>{% endif %}</td></tr>
     {% endfor %}
   </table>
-  {% else %}<div class="empty">ยังไม่มีรอบที่จบแล้ว</div>{% endif %}
+  {% else %}<div class="empty">ยังไม่มีรอบที่จบแล้ว เริ่มรอบจากหน้าคอนโซล แล้วรายงานจะขึ้นที่นี่เมื่อรอบจบ</div>{% endif %}
 </div></main>
 {% endblock %}

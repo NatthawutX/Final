@@ -1,14 +1,15 @@
 {% extends "base.html" %}
-{% block title %}เข้าสู่ระบบ · ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
+{% block title %}เข้าสู่ระบบ | ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
 {% block body %}
 <main><div class="panel card">
   <h1 style="font-size:20px;margin:4px 0 2px">ศูนย์ควบคุมสัญญาณไฟจราจร</h1>
-  <p class="note" style="margin-top:0">ระบบควบคุมสัญญาณไฟ 10 แยกด้วย AI (MARL) พร้อมให้เจ้าหน้าที่เข้าควบคุมเองได้</p>
+  <p class="note" style="margin-top:0">ดูและควบคุมสัญญาณไฟ 10 แยกที่ AI คุมอยู่ ผู้สั่งการเข้าควบคุมแยกใดแยกหนึ่งเองได้ทุกเมื่อ</p>
   <form method="post" class="form">
     <label>ชื่อผู้ใช้ <input type="text" name="username" autocomplete="username" required autofocus></label>
     <label>รหัสผ่าน <input type="password" name="password" autocomplete="current-password" required></label>
-    {% if error %}<div class="err">{{ error }}</div>{% endif %}
+    {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
     <div class="row"><button class="primary" type="submit">เข้าสู่ระบบ</button></div>
   </form>
+  <p class="note" style="margin-bottom:0">ยังไม่มีบัญชี ขอให้ผู้ดูแลระบบสร้างให้ ใส่รหัสผ่านผิด 5 ครั้ง บัญชีนั้นจะถูกล็อก 10 นาที</p>
 </div></main>
 {% endblock %}

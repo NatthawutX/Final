@@ -6,7 +6,7 @@
 </head><body>
 {% if me %}
 <header class="topbar">
-  <div class="brand">ศูนย์ควบคุมสัญญาณไฟจราจร <small>MARL 10 แยก</small></div>
+  <div class="brand">ศูนย์ควบคุมสัญญาณไฟจราจร <small>โครงข่ายจำลอง 10 แยก</small></div>
   <nav class="nav">
     <a href="/" class="{{ 'on' if request.path == '/' else '' }}">คอนโซล</a>
     <a href="/runs" class="{{ 'on' if request.path.startswith('/runs') or request.path.startswith('/report') else '' }}">รายงานย้อนหลัง</a>

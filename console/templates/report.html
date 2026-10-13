@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}รายงานรอบ {{ r.id }} · ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
+{% block title %}รายงานรอบ {{ r.id }} | ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
 {% macro num(v, d) %}{% if v is none %}-{% else %}{{ "{:,.{}f}".format(v, d) }}{% endif %}{% endmacro %}
 {% macro fmt_t(sec) %}{% set s = (sec or 0)|int %}{{ '%02d:%02d'|format(s // 60, s % 60) }}{% endmacro %}
 {% block body %}
@@ -17,7 +17,7 @@
       <tr><th>ช่วงเวลา</th><td>ช่วง{{ r.scenario_th }}</td><th>ปริมาณรถ</th><td>{{ r.demand }} เท่า</td>
           <th>seed</th><td>{{ r.seed }}</td></tr>
       <tr><th>เริ่มโดย</th><td>{{ r.started_by }}</td><th>เวลาจำลอง</th><td>{{ fmt_t(r.sim_time) }} นาที</td>
-          <th>คำสั่งจากเจ้าหน้าที่</th><td>{{ r.n_commands }} รายการ</td></tr>
+          <th>คำสั่งจากผู้สั่งการ</th><td>{{ r.n_commands }} รายการ</td></tr>
     </table>
   </div>
 
@@ -49,16 +49,16 @@
         {% endif %}</tr>
       {% endfor %}
     </table>
-    <p class="note">ยิ่งน้อยยิ่งดี ยกเว้น "รถที่ถึงปลายทาง" ที่ยิ่งมากยิ่งดี · ผลอ้างอิงเป็นค่าที่วัดไว้แล้วบน episode เดียวกัน (ช่วงเวลา ปริมาณรถ และ seed เดียวกัน)</p>
+    <p class="note">ยิ่งน้อยยิ่งดี ยกเว้น "รถที่ถึงปลายทาง" ที่ยิ่งมากยิ่งดี ผลอ้างอิงเป็นค่าที่วัดไว้แล้วบน episode เดียวกัน (ช่วงเวลา ปริมาณรถ และ seed เดียวกัน)</p>
   </div>
 
   <div class="panel">
     <h2>การควบคุมรายแยก</h2>
     <table class="data">
-      <tr><th>แยก</th><th class="n">เวลาที่ใช้คำสั่งเจ้าหน้าที่ (นาที)</th><th class="n">รอบตัดสินใจที่ใช้คำสั่งเจ้าหน้าที่</th>
+      <tr><th>แยก</th><th class="n">เวลาที่ผู้สั่งการคุม (นาที)</th><th class="n">รอบตัดสินใจที่ใช้คำสั่งผู้สั่งการ</th>
           <th class="n">รอบที่ใช้โหมดสำรอง</th></tr>
       {% for p in r.per_junction %}
-      <tr><td>{{ p.label }} <span class="mono">{{ p.tls }}</span></td><td class="n">{{ p.operator_minutes }}</td>
+      <tr><td>{{ p.label }} <span class="sub">{{ p.tls }}</span></td><td class="n">{{ p.operator_minutes }}</td>
           <td class="n">{{ p.operator_steps }}</td><td class="n">{{ p.fallback_steps }}</td></tr>
       {% endfor %}
     </table>
@@ -83,7 +83,7 @@
     <table class="data">
       <tr><th>เวลาจำลอง</th><th>เวลาจริง</th><th>ผู้ใช้</th><th>แยก</th><th>รายการ</th></tr>
       {% for a in audit %}
-      <tr><td>{{ fmt_t(a.sim_time|int) }}</td><td class="mono">{{ a.wall[11:] }}</td><td>{{ a.user }}</td>
+      <tr><td>{{ fmt_t(a.sim_time|int) }}</td><td class="num">{{ a.wall[11:] }}</td><td>{{ a.user }}</td>
           <td>{{ a.label }}</td><td>{{ a.event }} {% if a.detail %}<span style="color:var(--dim)">{{ a.detail }}</span>{% endif %}</td></tr>
       {% endfor %}
     </table>

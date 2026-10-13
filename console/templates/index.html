@@ -1,65 +1,59 @@
 {% extends "base.html" %}
 {% block body %}
 <main>
-  <div class="runbar">
-    <span class="runstate" id="runstate">กำลังเชื่อมต่อ...</span>
-    <span class="pill" id="runinfo" hidden></span>
-    <span class="pill">เวลาจำลอง <b id="simclock">-</b></span>
-    <span class="pill" id="countdown" hidden></span>
+  <div class="runbar" role="region" aria-label="รอบจำลอง">
+    <span class="runstate" id="runstate"><span class="dot"></span><span id="runstate-t">กำลังเชื่อมต่อ...</span></span>
+    <span class="meta" id="runinfo" hidden></span>
+    <span class="meta"><span>เวลาจำลอง<b id="simclock">-</b></span><span id="countdown" hidden></span></span>
     <span class="spacer"></span>
-    <label class="pill" for="speed">ความเร็ว
-      <select id="speed" data-op>
-        {% for s in speeds %}<option value="{{ s }}">{{ 'เร็วที่สุด' if s == 0 else ('%g' % s) ~ 'x' }}</option>{% endfor %}
-      </select></label>
-    <button id="pause" data-op>หยุดชั่วคราว</button>
-    <button id="stop" class="danger" data-op>จบรอบ</button>
-    <button id="startbtn" class="primary" data-op>เริ่มรอบใหม่</button>
+    <span class="runctl">
+      <label for="speed">ความเร็ว
+        <select id="speed">
+          {% for s in speeds %}<option value="{{ s }}">{{ 'เร็วที่สุด' if s == 0 else ('%g' % s) ~ ' เท่า' }}</option>{% endfor %}
+        </select></label>
+      <button id="pause">หยุดชั่วคราว</button>
+      <button id="stop" class="danger">จบรอบ</button>
+      <button id="startbtn" class="primary">เริ่มรอบใหม่</button>
+    </span>
   </div>
   <div class="banner" id="donebanner" hidden style="border-radius:10px;margin-bottom:12px"></div>
-  {% if me.role == 'viewer' %}
-  <div class="note" style="margin-bottom:10px">บัญชีผู้ดูเริ่มรอบได้เมื่อไม่มีรอบใดรันอยู่ และหยุดหรือเปลี่ยนความเร็วได้เฉพาะรอบที่ตัวเองเริ่ม
-  การสั่งไฟแต่ละแยกต้องใช้บัญชีผู้สั่งการ</div>
-  {% endif %}
 
-  <div class="kpis">
-    <div class="kpi"><div class="k">ตัวควบคุมที่ทำงาน</div><div class="v" id="k-live">-</div></div>
-    <div class="kpi"><div class="k">รถที่จอดรอ (ทุกแยก)</div><div class="v" id="k-queue">-</div></div>
-    <div class="kpi"><div class="k">รถในเครือข่าย</div><div class="v" id="k-veh">-</div></div>
+  <div class="kpis" role="region" aria-label="ตัวเลขสรุป">
+    <div class="kpi"><div class="k">ตัวควบคุม AI ที่ทำงาน</div><div class="v" id="k-live">-</div></div>
+    <div class="kpi"><div class="k">รถที่จอดรอ ทุกแยก</div><div class="v" id="k-queue">-</div></div>
+    <div class="kpi"><div class="k">รถในโครงข่าย</div><div class="v" id="k-veh">-</div></div>
     <div class="kpi"><div class="k">ความล่าช้าสะสม (ประมาณ)</div><div class="v" id="k-delay">-</div></div>
-    <div class="kpi"><div class="k">แยกที่คนควบคุม</div><div class="v" id="k-human">-</div></div>
-    <div class="kpi"><div class="k">แจ้งเตือน</div><div class="v" id="k-alerts">-</div></div>
+    <div class="kpi"><div class="k">แยกที่ผู้สั่งการคุม</div><div class="v" id="k-human">-</div></div>
+    <div class="kpi" id="k-alerts-box"><div class="k">แจ้งเตือน</div><div class="v" id="k-alerts">-</div></div>
   </div>
 
   <div class="grid">
     <div class="stack">
       <div class="panel o-map">
-        <h2>แผนที่เครือข่าย (คลิกที่แยกเพื่อควบคุม)</h2>
+        <h2>แผนที่โครงข่าย คลิกที่แยกเพื่อดูและควบคุม</h2>
         <svg id="map" role="img" aria-label="แผนที่ถนนและสัญญาณไฟ 10 แยก"></svg>
-        <div class="legend">
-          <span><span class="sw" style="background:var(--ai)"></span>AI ควบคุม</span>
-          <span><span class="sw" style="background:var(--rec)"></span>AI แนะนำ</span>
-          <span><span class="sw" style="background:var(--man)"></span>คนควบคุม</span>
-          <span><span class="sw" style="background:var(--dead)"></span>ตัวควบคุมขาดการติดต่อ</span>
-          <span>ขนาดวงกลม = จำนวนรถรอ · วงกระพริบ = มีแจ้งเตือน</span>
-        </div>
+        <div class="legend" id="legend"></div>
       </div>
       <div class="panel o-chart">
         <h2>รถที่จอดรอรวม ตลอดรอบ</h2>
-        <svg id="chart" viewBox="0 0 100 30" preserveAspectRatio="none"></svg>
+        <svg id="chart" viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="กราฟรถที่จอดรอรวม"></svg>
+        <div class="chartkey"><i></i>ช่วงที่ผู้สั่งการคุมอย่างน้อยหนึ่งแยก</div>
       </div>
     </div>
 
     <div class="stack">
-      <div class="panel o-junction" id="jpanel"><div class="empty">เลือกแยกบนแผนที่ หรือคลิกที่แจ้งเตือน</div></div>
+      <div class="panel o-junction" id="jpanel" aria-live="polite"><div class="empty">เลือกแยกบนแผนที่ หรือคลิกที่แจ้งเตือน</div></div>
       <div class="panel o-alerts"><h2>แจ้งเตือน</h2><div class="alerts" id="alerts"></div></div>
-      <div class="panel o-log"><h2>บันทึกการสั่งการ (รอบนี้)</h2><div class="log" id="log"></div></div>
+      <div class="panel o-log"><h2>บันทึกการสั่งการ รอบนี้</h2><div class="log" id="log"></div></div>
     </div>
   </div>
 </main>
 
-<dialog id="startdlg">
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<dialog id="startdlg" aria-labelledby="startdlg-t">
   <form class="form" id="startform">
-    <h3 style="margin:0">เริ่มรอบจำลองใหม่</h3>
+    <h3 id="startdlg-t" style="margin:0">เริ่มรอบจำลองใหม่</h3>
     <label>ช่วงเวลา
       <select name="scenario">{% for k, v in scenarios.items() %}<option value="{{ loop.index0 }}" {{ 'selected' if loop.index0 == 2 }}>ช่วง{{ v }}</option>{% endfor %}</select></label>
     <label>ปริมาณรถ
@@ -73,14 +67,16 @@
       <select name="seed">{% for s in seeds %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
         <option value="random">สุ่ม (ไม่มีผลอ้างอิงให้เทียบ)</option></select></label>
     <label>ความเร็ว
-      <select name="speed">{% for s in speeds %}<option value="{{ s }}" {{ 'selected' if s == 1 }}>{{ 'เร็วที่สุด' if s == 0 else ('%g' % s) ~ 'x' }}</option>{% endfor %}</select></label>
-    <p class="note" style="margin:0">seed 10001–10008 คือชุดที่ใช้รายงานผลในวิทยานิพนธ์ รายงานท้ายรอบจะเทียบกับ AI ล้วน สลับไฟทุก 15 วินาที และไฟตั้งเวลา บน episode เดียวกันได้ ความเร็ว 1x = 1 ชั่วโมงจริงต่อการจำลอง 1 ชั่วโมง</p>
-    <div class="err" id="starterr"></div>
-    <div class="row"><button type="button" id="startcancel">ยกเลิก</button><button class="primary" type="submit">เริ่ม</button></div>
+      <select name="speed">{% for s in speeds %}<option value="{{ s }}" {{ 'selected' if s == 1 }}>{{ 'เร็วที่สุด' if s == 0 else ('%g' % s) ~ ' เท่า' }}</option>{% endfor %}</select></label>
+    <p class="note" style="margin:0">seed 10001–10008 คือชุดที่ใช้รายงานผลในวิทยานิพนธ์ รายงานท้ายรอบจึงเทียบกับผลที่วัดไว้บน episode เดียวกันได้
+    ความเร็ว 1 เท่า คือ 1 ชั่วโมงจริงต่อการจำลอง 1 ชั่วโมง ส่วน 10 เท่าใช้ราว 6 นาที</p>
+    <div class="err" id="starterr" role="alert"></div>
+    <div class="row"><button type="button" id="startcancel">ยกเลิก</button><button class="primary" type="submit">เริ่มรอบ</button></div>
   </form>
 </dialog>
 
 <script>window.CAN_OPERATE = {{ 'true' if me.role in ('operator', 'admin') else 'false' }};
-window.IS_ADMIN = {{ 'true' if me.role == 'admin' else 'false' }};</script>
+window.IS_ADMIN = {{ 'true' if me.role == 'admin' else 'false' }};
+window.ROLE = "{{ me.role }}";</script>
 <script src="{{ url_for('static', filename='console.js') }}"></script>
 {% endblock %}

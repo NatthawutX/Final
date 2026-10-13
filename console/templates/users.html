@@ -1,13 +1,14 @@
 {% extends "base.html" %}
-{% block title %}จัดการผู้ใช้ · ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
+{% block title %}จัดการผู้ใช้ | ศูนย์ควบคุมสัญญาณไฟ{% endblock %}
 {% block body %}
 <main><div class="wrap stack">
   <div class="panel">
     <h1 style="font-size:20px;margin:2px 0 10px">บัญชีผู้ใช้</h1>
+    <div id="usermsg" role="status" style="margin-bottom:8px"></div>
     <table class="data">
       <tr><th>ชื่อผู้ใช้</th><th>ชื่อที่แสดง</th><th>บทบาท</th><th></th></tr>
       {% for u in users %}
-      <tr><td class="mono">{{ u.username }}</td><td>{{ u.name }}</td>
+      <tr><td>{{ u.username }}</td><td>{{ u.name }}</td>
         <td><select data-role="{{ u.username }}">
           {% for r in ['viewer', 'operator', 'admin'] %}<option value="{{ r }}" {{ 'selected' if u.role == r }}>{{ ROLE_TH[r] }}</option>{% endfor %}
         </select></td>
@@ -15,7 +16,7 @@
           {% if u.username != me.username %}<button class="danger" data-del="{{ u.username }}">ลบ</button>{% endif %}</td></tr>
       {% endfor %}
     </table>
-    <p class="note">ผู้ดู = ดูได้อย่างเดียว · ผู้สั่งการ = ควบคุมแยกและเริ่ม/จบรอบได้ · ผู้ดูแลระบบ = ทุกอย่าง รวมถึงจัดการบัญชีและปิดตัวควบคุมเพื่อทดสอบ</p>
+    <p class="note"><b>ผู้ดู</b> ดูได้ เริ่มรอบได้เมื่อไม่มีรอบรันอยู่ และหยุดหรือจบได้เฉพาะรอบที่ตัวเองเริ่ม แต่สั่งไฟไม่ได้<br><b>ผู้สั่งการ</b> สั่งไฟรายแยก และจัดการรอบของทุกคน<br><b>ผู้ดูแลระบบ</b> ทำได้ทุกอย่าง รวมถึงจัดการบัญชีและปิดตัวควบคุมเพื่อทดสอบความทนทาน</p>
   </div>
   <div class="panel">
     <h2>เพิ่มบัญชี</h2>
@@ -29,10 +30,14 @@
   </div>
 </div></main>
 <script>
+function say(msg, bad) {
+  const el = document.getElementById("usermsg");
+  el.className = bad ? "err" : "ok"; el.textContent = msg;
+}
 async function post(url, body) {
   const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
   let j = {}; try { j = await r.json(); } catch (e) {}
-  if (!r.ok || !j.ok) { alert(j.error || "เกิดข้อผิดพลาด"); return false; }
+  if (!r.ok || !j.ok) { say(j.error || "ทำรายการไม่สำเร็จ", true); return false; }
   return true;
 }
 document.querySelectorAll("[data-role]").forEach((s) => s.addEventListener("change", async () => {
@@ -40,7 +45,7 @@ document.querySelectorAll("[data-role]").forEach((s) => s.addEventListener("chan
 }));
 document.querySelectorAll("[data-pw]").forEach((b) => b.addEventListener("click", async () => {
   const pw = prompt(`รหัสผ่านใหม่ของ ${b.dataset.pw} (อย่างน้อย 4 ตัวอักษร)`);
-  if (pw && await post(`/api/users/${encodeURIComponent(b.dataset.pw)}/password`, {password: pw})) alert("ตั้งรหัสผ่านแล้ว");
+  if (pw && await post(`/api/users/${encodeURIComponent(b.dataset.pw)}/password`, {password: pw})) say(`ตั้งรหัสผ่านใหม่ให้ ${b.dataset.pw} แล้ว`);
 }));
 document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
   if (confirm(`ลบบัญชี ${b.dataset.del}?`) && await post(`/api/users/${encodeURIComponent(b.dataset.del)}/delete`)) location.reload();

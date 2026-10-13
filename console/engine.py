@@ -231,7 +231,7 @@ class ConsoleBridge(Bridge):
             c["target"] = int(node["phase"]) if mode == "manual" else None
             node.update(mode=mode, owner=c["owner"], pending=None, target=c["target"])
         names = {"ai": "คืนให้ AI", "recommend": "เปลี่ยนเป็นโหมด AI แนะนำ",
-                 "manual": "เข้าควบคุมเอง (ค้างเฟสปัจจุบัน)"}
+                 "manual": "เปลี่ยนเป็นโหมดสั่งเอง (ค้างเฟสปัจจุบัน)"}
         detail = f"รับต่อจาก {prev_owner}" if prev_owner and prev_owner != user and mode != "ai" else ""
         self.log(user, names[mode], tls, detail)
 
@@ -398,8 +398,8 @@ class ConsoleBridge(Bridge):
             link.send({"type": "reset"})
 
         self.log(cfg["user"], "เริ่มรอบ",
-                 detail=f"ช่วง{SCENARIO_TH[scenario]} · ปริมาณรถ {cfg['demand']} เท่า · "
-                        f"seed {cfg['seed']} · ความเร็ว "
+                 detail=f"ช่วง{SCENARIO_TH[scenario]}, ปริมาณรถ {cfg['demand']} เท่า, "
+                        f"seed {cfg['seed']}, ความเร็ว "
                         + ("เร็วที่สุด" if cfg["speed"] == 0 else f"{cfg['speed']:g}x"))
 
         env.reset(seed=cfg["seed"], options={"route_idx": cfg["scenario"]})
@@ -513,7 +513,7 @@ class ConsoleBridge(Bridge):
                         # let the operator choose again.
                         c["target"] = int(shown)
                         self.state["nodes"][t]["target"] = int(shown)
-                        msg += f" · ค้างเฟส {shown + 1} ต่อ เลือกเฟสใหม่ได้"
+                        msg += f" จากนี้ค้างเฟส {shown + 1} ไว้ เลือกเฟสใหม่ได้"
                     self.state["nodes"][t]["forced"] = msg
                 self.log(None, "กฎความปลอดภัยแทนคำสั่ง", t, msg)
             else:
