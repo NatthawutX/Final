@@ -40,6 +40,9 @@ videos/
 
 # Project manual - kept local only, never committed (user, 2026-10-12)
 manual/
+# Thesis book (LaTeX for Overleaf) and its template zip - local only (user, 2026-10-14)
+thesis/
+AI_Project2_Final.zip
 
 # Reference documents kept locally (large PDFs, not ours to redistribute)
 data/references/

@@ -1,0 +1,7 @@
+junction,scenario,window_start,window_end,duration_min,round1_date,round2_date,vehicle_classes,notes
+257288852,morning,09:00,10:00,60,2026-01-13,2026-03-05,car,mean of two survey rounds; motorcycles excluded
+257288852,midday,12:00,13:00,60,2026-01-13,2026-03-05,car,mean of two survey rounds; motorcycles excluded
+257288852,evening,16:00,17:00,60,2026-01-13,2026-03-05,car,mean of two survey rounds; motorcycles excluded
+269822794,morning,09:00,10:00,60,2026-01-13,2026-03-05,car,mean of two survey rounds; motorcycles excluded
+269822794,midday,12:00,13:00,60,2026-01-13,2026-03-05,car,mean of two survey rounds; motorcycles excluded
+269822794,evening,16:00,17:00,60,2026-01-13,2026-03-05,car,mean of two survey rounds; motorcycles excluded
