@@ -303,11 +303,12 @@ function renderPanel() {
     if (aiUp && i === n.ai_action) chips += `<span class="chip ai">AI เลือก${probs[i] != null ? " " + Math.round(probs[i] * 100) + "%" : ""}</span>`;
     if (pending || target) chips += `<span class="chip me">คำสั่งคุณ</span>`;
     let btn = "";
+    // Same wording in both modes; in recommend mode the AI's pick keeps the highlighted button.
+    const label = green ? "ค้างเฟสนี้" : "เปิดเขียวเฟสนี้";
     if (can && mode === "manual")
-      btn = `<button class="full" data-phase="${i}" ${target ? "disabled" : ""}>${target ? "กำลังใช้คำสั่งนี้" : (green ? "ค้างเฟสนี้" : "เปิดเขียวเฟสนี้")}</button>`;
+      btn = `<button class="full" data-phase="${i}" ${target ? "disabled" : ""}>${target ? "กำลังใช้คำสั่งนี้" : label}</button>`;
     else if (can && mode === "recommend")
-      btn = i === n.ai_action ? `<button class="full primary" data-phase="${i}">ยืนยันตาม AI</button>`
-                              : `<button class="full" data-phase="${i}">เลือกเฟสนี้แทน</button>`;
+      btn = `<button class="full${i === n.ai_action ? " primary" : ""}" data-phase="${i}">${label}</button>`;
     h += `<div class="phase ${green ? "green" : ""} ${target || pending ? "target" : ""} ${proposed ? "proposed" : ""}">
       <div class="ph"><span><span class="light ${green ? "on" : ""}" ${green ? 'role="img" aria-label="เขียวอยู่"' : ""}></span>เฟส ${i + 1}</span><span>${chips}</span></div>
       ${glyph(ph.movements, green)}
