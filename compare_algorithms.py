@@ -94,6 +94,48 @@ def make_mappo_predict_fn(actor_path, eval_env, device):
     return predict_fn
 
 
+def make_ma2c_predict_fn_from_model(model, fp, eval_env, device):
+    """MA2C is recurrent and reads its neighbours' previous policies, so unlike
+    every other predict_fn this one carries state between calls: the LSTM state
+    and the last policy of every junction. Both are cleared when the env is at
+    the first decision of an episode (sim_step == 0 right after reset()), which
+    is what the authors' `done = True` before the first forward does.
+    Deterministic: argmax of the masked softmax, as for every other model."""
+    from ma2c_model import FingerprintObs  # noqa: F401  (fp is built by the caller)
+    agents = eval_env.possible_agents
+    mem = {}
+
+    def predict_fn(obs_dict):
+        if eval_env.sim_step == 0 or not mem:
+            mem["state"] = model.init_state(1)
+            mem["pi"] = fp.uniform.copy()
+            mem["done"] = torch.ones(1, device=device)
+        obs13 = np.stack([obs_dict[a] for a in agents], axis=0)
+        x = torch.as_tensor(fp.build(obs13, mem["pi"]), device=device).unsqueeze(1)
+        probs, _, mem["state"] = model.step(x, mem["done"], mem["state"])
+        mem["done"] = torch.zeros(1, device=device)
+        p = probs[:, 0].cpu().numpy()
+        mem["pi"] = p
+        acts = p.argmax(axis=1)
+        np.add.at(predict_fn.action_counts, acts, 1)
+        return {agents[j]: int(acts[j]) for j in range(len(agents))}
+
+    predict_fn.action_counts = np.zeros(fp.n_a, dtype=np.int64)
+    return predict_fn
+
+
+def make_ma2c_predict_fn(model_path, eval_env, device):
+    from ma2c_model import load_ma2c, FingerprintObs
+    model, ck = load_ma2c(model_path, device=device)
+    expected = eval_env.action_spaces[eval_env.possible_agents[0]].n
+    if model.n_a != expected:
+        raise SystemExit(f"{model_path} has {model.n_a} actions but the env needs {expected}")
+    model.set_action_mask(eval_env.action_mask_matrix())
+    model.eval()
+    fp = FingerprintObs(eval_env, ck["coop_gamma"])
+    return make_ma2c_predict_fn_from_model(model, fp, eval_env, device)
+
+
 def make_sb3_predict_fn(model_path, algo, eval_env):
     from stable_baselines3 import PPO, DQN, A2C
     from sb3_contrib import QRDQN

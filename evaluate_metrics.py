@@ -22,7 +22,7 @@ import torch
 from mappo_model import _infer_act_dim
 
 from sumo_env import env_creator
-from compare_algorithms import (BASE_SEEDS, make_mappo_predict_fn,
+from compare_algorithms import (BASE_SEEDS, make_mappo_predict_fn, make_ma2c_predict_fn,
                                 make_sb3_predict_fn, make_fixed_time_predict_fn,
                                 make_always_switch_predict_fn,
                                 make_maxpressure_predict_fn, make_sotl_predict_fn)
@@ -216,6 +216,19 @@ def build_method_registry(device, n_actions=None):
                 skipped.append((run_name, got))
                 continue
             registry[run_name] = (lambda p: (lambda env: make_mappo_predict_fn(p, env, device)))(path)
+
+    # MA2C (Chu et al. 2020, train_ma2c.py): recurrent, carries its own state
+    # between decisions; the checkpoint records its action-space size.
+    for d in sorted(glob.glob("models_ma2c/*")):
+        path = os.path.join(d, "best_ma2c.pt")
+        if not os.path.isfile(path):
+            continue
+        run_name = os.path.basename(d)
+        got = torch.load(path, map_location="cpu")["n_a"]
+        if n_actions is not None and got != n_actions:
+            skipped.append((run_name, got))
+            continue
+        registry[run_name] = (lambda p: (lambda env: make_ma2c_predict_fn(p, env, device)))(path)
 
     if skipped:
         print(f">> skipping {len(skipped)} checkpoint(s) trained for a different "

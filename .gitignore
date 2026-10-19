@@ -23,6 +23,8 @@ deploy_topology.json
 slides_build.py
 slides_final.py
 final_presentation.pptx
+slides_final_v2.py
+final_presentation_v2.pptx
 presentation_canva/
 slides_figures.py
 progress_presentation.pptx
